@@ -1,0 +1,58 @@
+// type ของทุกข้อความ client ↔ server (discriminated union ด้วย `t`)
+
+import type { Action, GameEvent, GameState } from './types.ts';
+
+export type RoomState = 'lobby' | 'playing' | 'ended';
+
+export interface RoomOpts {
+  /** เกมนี้ล็อก 4 ที่นั่งเสมอ (MAX_PLAYERS) เก็บฟิลด์ไว้เพื่อให้ protocol ไม่เปลี่ยน */
+  seats: number;
+  isPublic: boolean;
+}
+
+export interface PlayerInfo {
+  id: number; // เลขที่นั่ง (คงที่ตลอดห้อง) = player id ใน rules engine
+  name: string;
+  avatar: number;
+  ready: boolean;
+  bot: boolean;
+  connected: boolean;
+}
+
+export type JoinMode = 'quick' | 'create' | 'code' | 'naka';
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+/** action ที่ client ส่ง (server ใส่ `by` เองจากที่นั่งของ socket) */
+export type GameActionMsg = DistributiveOmit<Action, 'by'>;
+
+export type ClientMsg =
+  | { t: 'join'; mode: JoinMode; name: string; avatar: number; code?: string; opts?: Partial<RoomOpts>; token?: string }
+  | { t: 'resume'; code: string; token: string }
+  | { t: 'ready'; v: boolean }
+  | { t: 'avatar'; v: number }
+  | { t: 'host'; a: 'start' | 'kick' | 'addBot' | 'removeBot' | 'opts'; id?: number; opts?: Partial<RoomOpts> }
+  | { t: 'leave' }
+  | { t: 'rematch' }
+  | { t: 'act'; a: GameActionMsg }
+  | { t: 'ping'; c: number }
+  | { t: 'dev'; a: 'end' }; // ใช้ได้เฉพาะ --dev
+
+export type ServerMsg =
+  | { t: 'welcome'; you: number; token: string; code: string }
+  | {
+      t: 'room';
+      code: string;
+      state: RoomState;
+      host: number;
+      players: PlayerInfo[];
+      opts: RoomOpts;
+      startsIn: number; // เก็บไว้ (-1 เสมอ: ไม่มีนับถอยหลังแล้ว เพราะต้องครบ 4 คน)
+      match?: boolean; // ห้องของ match จากแพลตฟอร์ม (ไม่มีรหัสห้อง/ready/rematch)
+    }
+  /** state เกมเต็ม (ซ่อนลำดับไพ่) + events ของ action ล่าสุดสำหรับแอนิเมชัน (ว่างตอน resume)
+   *  turnMs = เวลาที่เหลือให้ผู้ที่ต้อง action (ไม่มี = บอทเล่นอยู่) */
+  | { t: 'game'; state: GameState; events: GameEvent[]; turnMs?: number }
+  | { t: 'kicked' }
+  | { t: 'closed'; reason: string }
+  | { t: 'error'; msg: string }
+  | { t: 'pong'; c: number };

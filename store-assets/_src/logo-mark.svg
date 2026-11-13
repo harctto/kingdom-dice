@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe08a"/>
+      <stop offset="0.55" stop-color="#e8b23f"/>
+      <stop offset="1" stop-color="#b9791f"/>
+    </linearGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6a4524"/>
+      <stop offset="1" stop-color="#2e1c0e"/>
+    </linearGradient>
+    <linearGradient id="cream" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff6dc"/>
+      <stop offset="1" stop-color="#e6cf9c"/>
+    </linearGradient>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <g filter="url(#sh)">
+    <!-- shield -->
+    <path d="M256 36 L444 98 V262 C444 372 364 452 256 492 C148 452 68 372 68 262 V98 Z" fill="url(#gold)"/>
+    <path d="M256 58 L424 112 V262 C424 360 354 430 256 466 C158 430 88 360 88 262 V112 Z" fill="url(#wood)"/>
+    <path d="M256 74 L410 122 V262 C410 350 346 414 256 448 C166 414 102 350 102 262 V122 Z" fill="none" stroke="#e8b23f" stroke-width="4" opacity="0.7"/>
+    <!-- crown -->
+    <path d="M146 214 L170 130 L222 180 L256 112 L290 180 L342 130 L366 214 Z" fill="url(#gold)" stroke="#8a5a12" stroke-width="5" stroke-linejoin="round"/>
+    <rect x="146" y="214" width="220" height="26" rx="6" fill="url(#gold)" stroke="#8a5a12" stroke-width="5"/>
+    <circle cx="170" cy="126" r="11" fill="#d83a3a" stroke="#8a5a12" stroke-width="4"/>
+    <circle cx="256" cy="106" r="13" fill="#2f78d6" stroke="#8a5a12" stroke-width="4"/>
+    <circle cx="342" cy="126" r="11" fill="#d83a3a" stroke="#8a5a12" stroke-width="4"/>
+    <!-- die -->
+    <g transform="rotate(-9 256 338)">
+      <rect x="196" y="278" width="120" height="120" rx="24" fill="url(#cream)" stroke="#8a5a12" stroke-width="6"/>
+      <g fill="#2e1c0e">
+        <circle cx="226" cy="308" r="10"/><circle cx="286" cy="308" r="10"/>
+        <circle cx="256" cy="338" r="10"/>
+        <circle cx="226" cy="368" r="10"/><circle cx="286" cy="368" r="10"/>
+      </g>
+    </g>
+  </g>
+</svg>

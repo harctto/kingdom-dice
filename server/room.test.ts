@@ -1,0 +1,429 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { AFK_STRIKES_MAX, BOT_DELAY_MS, LOBBY_MAX_WAIT_SEC, RECONNECT_GRACE_SEC, ROOMS_PER_IP, TURN_SEC } from '../shared/constants.ts';
+import type { ServerMsg } from '../shared/protocol.ts';
+import { seededRng } from '../shared/rules.ts';
+import { Room, type Conn, type RoomEnv, type Seat } from './room.ts';
+import { RoomManager } from './rooms.ts';
+import { parseClientMsg } from './validate.ts';
+
+function fakeConn() {
+  const sent: ServerMsg[] = [];
+  let closed = false;
+  const conn: Conn = { send: (m) => void sent.push(m), close: () => void (closed = true) };
+  return {
+    conn,
+    sent,
+    isClosed: () => closed,
+    lastRoom: () => sent.filter((m) => m.t === 'room').at(-1) as Extract<ServerMsg, { t: 'room' }>,
+    lastGame: () => sent.filter((m) => m.t === 'game').at(-1) as Extract<ServerMsg, { t: 'game' }> | undefined,
+  };
+}
+
+function clock(start = 1_000_000) {
+  let t = start;
+  return { now: () => t, advance: (sec: number) => void (t += sec * 1000) };
+}
+
+const opts = { seats: 4, isPublic: false };
+const seatOf = (r: ReturnType<Room['join']>): Seat => {
+  if ('error' in r) throw new Error(r.error);
+  return r.seat;
+};
+
+/** ห้อง 4 คน (เครื่องมือทดสอบ) */
+function fullRoom(env: RoomEnv = { rng: seededRng(3) }, auto = false, c = clock()) {
+  const room = new Room('ABCD', opts, auto, c.now, env);
+  const conns = [0, 1, 2, 3].map(() => fakeConn());
+  const seats = conns.map((x, i) => seatOf(room.join(x.conn, `P${i}`, i)));
+  return { room, conns, seats, c };
+}
+
+describe('4-player rule', () => {
+  it('always has exactly 4 seats', () => {
+    const room = new Room('ABCD', { seats: 2, isPublic: false }, false);
+    assert.equal(room.opts.seats, 4);
+    for (let i = 0; i < 4; i++) seatOf(room.join(fakeConn().conn, `P${i}`, 0));
+    assert.deepEqual(room.join(fakeConn().conn, 'X', 0), { error: 'Room is full' });
+  });
+
+  it('host cannot start with fewer than 4, even when everyone is ready', () => {
+    const room = new Room('ABCD', opts, false);
+    const seats = [0, 1, 2].map((i) => seatOf(room.join(fakeConn().conn, `P${i}`, 0)));
+    seats.forEach((s) => room.setReady(s, true));
+    assert.match(room.hostAction(seats[0]!, 'start') ?? '', /exactly 4/);
+    assert.equal(room.state, 'lobby');
+  });
+
+  it('host starts once 4 are seated and ready', () => {
+    const { room, seats } = fullRoom();
+    seats.forEach((s) => room.setReady(s, true));
+    assert.equal(room.hostAction(seats[0]!, 'start'), null);
+    assert.equal(room.state, 'playing');
+    assert.equal(room.game?.players.length, 4);
+  });
+
+  it('start needs everybody ready', () => {
+    const { room, seats } = fullRoom();
+    seats.slice(0, 3).forEach((s) => room.setReady(s, true));
+    assert.match(room.hostAction(seats[0]!, 'start') ?? '', /all ready/);
+  });
+
+  it('quick-play starts by itself the moment the 4th player arrives, never before', () => {
+    const c = clock();
+    const room = new Room('ABCD', opts, true, c.now, { rng: seededRng(1) });
+    for (let i = 0; i < 3; i++) seatOf(room.join(fakeConn().conn, `P${i}`, 0));
+    c.advance(60);
+    room.tick(c.now());
+    assert.equal(room.state, 'lobby');
+    seatOf(room.join(fakeConn().conn, 'P3', 0));
+    room.tick(c.now());
+    assert.equal(room.state, 'playing');
+  });
+
+  it('bots are refused unless the server allows them (dev only)', () => {
+    const room = new Room('ABCD', opts, false, Date.now, {});
+    const host = seatOf(room.join(fakeConn().conn, 'A', 0));
+    assert.match(room.hostAction(host, 'addBot') ?? '', /Bots are disabled/);
+    const dev = new Room('EFGH', opts, false, Date.now, { allowBots: true });
+    const h2 = seatOf(dev.join(fakeConn().conn, 'A', 0));
+    assert.equal(dev.hostAction(h2, 'addBot'), null);
+    assert.equal(dev.count(), 2);
+  });
+});
+
+describe('Room lobby', () => {
+  it('first joiner is host; host moves to the longest-seated player when host leaves', () => {
+    const c = clock();
+    const room = new Room('ABCD', opts, false, c.now);
+    const a = seatOf(room.join(fakeConn().conn, 'A', 0));
+    c.advance(1);
+    const b = seatOf(room.join(fakeConn().conn, 'B', 1));
+    c.advance(1);
+    seatOf(room.join(fakeConn().conn, 'C', 2));
+    assert.equal(room.hostId, a.id);
+    room.leave(a);
+    assert.equal(room.hostId, b.id);
+  });
+
+  it('rejects joining after the game started', () => {
+    const { room, seats } = fullRoom();
+    seats.forEach((s) => room.setReady(s, true));
+    room.hostAction(seats[0]!, 'start');
+    assert.deepEqual(room.join(fakeConn().conn, 'late', 0), { error: 'Game already started' });
+  });
+
+  it('only the host can use host actions; no host in quick rooms', () => {
+    const room = new Room('ABCD', opts, false, Date.now, { allowBots: true });
+    seatOf(room.join(fakeConn().conn, 'A', 0));
+    const b = seatOf(room.join(fakeConn().conn, 'B', 0));
+    assert.match(room.hostAction(b, 'addBot') ?? '', /host/);
+    const quick = new Room('WXYZ', opts, true);
+    const q = seatOf(quick.join(fakeConn().conn, 'Q', 0));
+    assert.equal(quick.hostId, -1);
+    assert.match(quick.hostAction(q, 'start') ?? '', /No host/);
+  });
+
+  it('kick removes the seat and tells the player', () => {
+    const room = new Room('ABCD', opts, false);
+    const host = seatOf(room.join(fakeConn().conn, 'A', 0));
+    const victim = fakeConn();
+    const v = seatOf(room.join(victim.conn, 'V', 0));
+    assert.equal(room.hostAction(host, 'kick', v.id), null);
+    assert.ok(victim.sent.some((m) => m.t === 'kicked'));
+    assert.equal(victim.isClosed(), true);
+    assert.equal(room.count(), 1);
+  });
+
+  it('closes when the last human leaves, and on lobby timeout', () => {
+    const c = clock();
+    const room = new Room('ABCD', opts, false, c.now);
+    let reason = '';
+    room.onClose = (r) => (reason = r);
+    const a = seatOf(room.join(fakeConn().conn, 'A', 0));
+    room.leave(a);
+    assert.equal(reason, 'empty');
+
+    const slow = new Room('EFGH', opts, false, c.now);
+    slow.onClose = (r) => (reason = r);
+    seatOf(slow.join(fakeConn().conn, 'A', 0));
+    c.advance(LOBBY_MAX_WAIT_SEC + 1);
+    slow.tick(c.now());
+    assert.equal(reason, 'lobby timeout');
+  });
+});
+
+describe('Game in a room', () => {
+  function started() {
+    const f = fullRoom();
+    f.seats.forEach((s) => f.room.setReady(s, true));
+    f.room.hostAction(f.seats[0]!, 'start');
+    return f;
+  }
+
+  it('sends the game to everyone on start, without the deck order', () => {
+    const { conns } = started();
+    for (const c of conns) {
+      const g = c.lastGame();
+      assert.ok(g, 'game message');
+      assert.deepEqual(g.state.chance, []);
+      assert.equal(g.state.players.length, 4);
+    }
+  });
+
+  it('only the player whose turn it is can roll; the server sets `by`', () => {
+    const { room, seats } = started();
+    const turn = room.game!.current;
+    const other = seats.find((s) => s.id !== turn)!;
+    assert.match(room.act(other, { t: 'roll' }) ?? '', /Not your turn/);
+    assert.equal(room.act(seats.find((s) => s.id === turn)!, { t: 'roll' }), null);
+  });
+
+  it('broadcasts the new state and events after an action', () => {
+    const { room, seats, conns } = started();
+    const before = conns[0]!.sent.length;
+    room.act(seats.find((s) => s.id === room.game!.current)!, { t: 'roll' });
+    const g = conns[0]!.lastGame()!;
+    assert.ok(conns[0]!.sent.length > before);
+    assert.ok(g.events.some((e) => e.t === 'roll'));
+  });
+
+  it('refuses actions when no game is running', () => {
+    const room = new Room('ABCD', opts, false);
+    const a = seatOf(room.join(fakeConn().conn, 'A', 0));
+    assert.match(room.act(a, { t: 'roll' }) ?? '', /No game/);
+  });
+
+  it('a bot seat plays by itself after the delay', () => {
+    const c = clock();
+    const { room, seats } = fullRoom({ rng: seededRng(5), allowBots: true }, false, c);
+    seats.forEach((s) => room.setReady(s, true));
+    room.hostAction(seats[0]!, 'start');
+    const turn = room.game!.current;
+    const seat = seats.find((s) => s.id === turn)!;
+    room.leave(seat); // ผู้เล่นออกกลางเกม → ที่นั่งเป็นบอท
+    assert.equal(seat.bot, true);
+    const turnBefore = room.game!.turn;
+    c.advance(BOT_DELAY_MS / 1000 + 0.1);
+    room.tick(c.now());
+    assert.ok(room.game!.lastRoll || room.game!.turn > turnBefore, 'bot acted');
+  });
+
+  it('a dropped player becomes a bot after the grace period and the game carries on', () => {
+    const f = started();
+    const s = f.seats[1]!;
+    f.room.disconnect(s, f.conns[1]!.conn);
+    f.c.advance(RECONNECT_GRACE_SEC + 1);
+    f.room.tick(f.c.now());
+    assert.equal(s.bot, true);
+    assert.equal(f.room.state, 'playing');
+  });
+
+  it('AFK: the game message carries the turn timer; timeout lets a bot finish the turn', () => {
+    const f = started();
+    const actor = f.seats.find((x) => x.id === f.room.game!.current)!;
+    const g0 = f.conns[actor.id]!.lastGame()!;
+    assert.ok(g0.turnMs !== undefined && g0.turnMs > (TURN_SEC - 2) * 1000 && g0.turnMs <= TURN_SEC * 1000);
+    const turn0 = f.room.game!.turn;
+    f.c.advance(TURN_SEC - 1);
+    f.room.tick(f.c.now());
+    assert.equal(actor.afk, 0, 'not yet');
+    f.c.advance(2);
+    f.room.tick(f.c.now());
+    assert.equal(actor.afk, 1);
+    assert.equal(actor.bot, false, 'one timeout does not take the seat');
+    // บอทเล่นแทนจนจบตา: เดินต่อด้วยเวลาหน่วงของบอท (ไม่ต้องรอ TURN_SEC อีก)
+    for (let i = 0; i < 40 && f.room.game!.turn === turn0; i++) {
+      f.c.advance(BOT_DELAY_MS / 1000 + 0.1);
+      f.room.tick(f.c.now());
+    }
+    assert.ok(f.room.game!.turn > turn0, 'turn ended without another timeout');
+    assert.equal(actor.afk, 1);
+  });
+
+  it('AFK: acting resets the strike count; repeated timeouts hand the seat to a bot', () => {
+    const f = started();
+    const actor = f.seats.find((x) => x.id === f.room.game!.current)!;
+    actor.afk = AFK_STRIKES_MAX - 1;
+    assert.equal(f.room.act(actor, { t: 'roll' }), null);
+    assert.equal(actor.afk, 0);
+    const g = fullRoom({ rng: seededRng(8) });
+    g.seats.forEach((x) => g.room.setReady(x, true));
+    g.room.hostAction(g.seats[0]!, 'start');
+    for (let i = 0; i < 2000 && !g.seats.some((x) => x.bot) && !g.room.isClosed(); i++) {
+      g.c.advance(TURN_SEC + 1);
+      g.room.tick(g.c.now());
+    }
+    assert.ok(g.seats.some((x) => x.bot && x.afk >= AFK_STRIKES_MAX), 'a seat that kept timing out became a bot');
+  });
+
+  it('resume mid-game sends the full state with no events', () => {
+    const f = started();
+    const old = f.conns[2]!;
+    f.room.disconnect(f.seats[2]!, old.conn);
+    const fresh = fakeConn();
+    f.room.resume(fresh.conn, f.seats[2]!.token);
+    const g = fresh.lastGame();
+    assert.ok(g);
+    assert.deepEqual(g.events, []);
+    assert.equal(g.state.players.length, 4);
+  });
+
+  it('game over → room ended, result reported once with every player', () => {
+    let reported: { playerId: number; rank: number }[] | null = null;
+    let calls = 0;
+    const f = fullRoom({
+      rng: seededRng(9),
+      onResult: (r) => {
+        calls++;
+        reported = r;
+      },
+    });
+    f.seats.forEach((s) => f.room.setReady(s, true));
+    f.room.hostAction(f.seats[0]!, 'start');
+    for (const s of f.seats.slice(1)) assert.equal(f.room.act(s, { t: 'forfeit' }), null);
+    assert.equal(f.room.state, 'ended');
+    assert.equal(calls, 1);
+    assert.equal(reported!.length, 4);
+    assert.deepEqual(
+      reported!.map((r) => r.rank).sort(),
+      [1, 2, 3, 4],
+    );
+    assert.equal(reported!.find((r) => r.playerId === f.seats[0]!.id)!.rank, 1);
+    assert.equal(f.room.rematch(f.seats[0]!), null);
+    assert.equal(f.room.game, null);
+    assert.equal(f.room.state, 'lobby');
+  });
+});
+
+describe('Reconnect', () => {
+  it('resume with the token returns the same seat and replaces the old connection', () => {
+    const room = new Room('ABCD', opts, false);
+    const first = fakeConn();
+    const a = seatOf(room.join(first.conn, 'A', 0));
+    seatOf(room.join(fakeConn().conn, 'B', 0));
+    const second = fakeConn();
+    const again = seatOf(room.resume(second.conn, a.token));
+    assert.equal(again.id, a.id);
+    assert.equal(first.isClosed(), true);
+    room.disconnect(a, first.conn); // การปิดแท็บเก่าต้องไม่ทำให้ที่นั่งหลุด
+    assert.equal(a.droppedAt, null);
+    assert.deepEqual(room.resume(fakeConn().conn, 'nope'), { error: 'Session expired' });
+  });
+
+  it('in a lobby the seat is freed after the grace period', () => {
+    const c = clock();
+    const room = new Room('ABCD', opts, false, c.now);
+    const first = fakeConn();
+    const a = seatOf(room.join(first.conn, 'A', 0));
+    seatOf(room.join(fakeConn().conn, 'B', 0));
+    room.disconnect(a, first.conn);
+    c.advance(RECONNECT_GRACE_SEC - 1);
+    room.tick(c.now());
+    assert.equal(room.count(), 2);
+    c.advance(2);
+    room.tick(c.now());
+    assert.equal(room.count(), 1);
+  });
+
+  it('room closes once every human is gone from a running game', () => {
+    const f = fullRoom();
+    f.seats.forEach((s) => f.room.setReady(s, true));
+    f.room.hostAction(f.seats[0]!, 'start');
+    let reason = '';
+    f.room.onClose = (r) => (reason = r);
+    f.seats.forEach((s, i) => f.room.disconnect(s, f.conns[i]!.conn));
+    f.c.advance(RECONNECT_GRACE_SEC + 1);
+    f.room.tick(f.c.now());
+    assert.equal(reason, 'empty');
+  });
+});
+
+describe('RoomManager', () => {
+  it('joins by code (case-insensitive) and reports unknown codes', () => {
+    const m = new RoomManager();
+    const made = m.join(fakeConn().conn, '1.1.1.1', 'create', 'A', 0);
+    if ('error' in made) throw new Error(made.error);
+    const ok = m.join(fakeConn().conn, '2.2.2.2', 'code', 'B', 0, made.room.code.toLowerCase());
+    assert.ok(!('error' in ok));
+    assert.deepEqual(m.join(fakeConn().conn, '2.2.2.2', 'code', 'B', 0, 'ZZZZ'), { error: 'Room not found' });
+  });
+
+  it('quick play fills one room with 4 players, then opens a second for the 5th', () => {
+    const m = new RoomManager(Date.now, { rng: seededRng(1) });
+    const codes = new Set<string>();
+    for (let i = 0; i < 5; i++) {
+      const r = m.join(fakeConn().conn, `10.0.0.${i}`, 'quick', `P${i}`, 0);
+      if ('error' in r) throw new Error(r.error);
+      codes.add(r.room.code);
+    }
+    assert.equal(codes.size, 2);
+  });
+
+  it('private rooms are never picked by quick play', () => {
+    const m = new RoomManager();
+    const priv = m.join(fakeConn().conn, '1.1.1.1', 'create', 'A', 0, undefined, { isPublic: false });
+    const q = m.join(fakeConn().conn, '2.2.2.2', 'quick', 'B', 0);
+    if ('error' in priv || 'error' in q) throw new Error('join failed');
+    assert.notEqual(priv.room.code, q.room.code);
+  });
+
+  it('limits rooms per IP and frees the slot when a room closes', () => {
+    const m = new RoomManager();
+    const made = [];
+    for (let i = 0; i < ROOMS_PER_IP; i++) made.push(m.join(fakeConn().conn, '9.9.9.9', 'create', `P${i}`, 0));
+    assert.deepEqual(m.join(fakeConn().conn, '9.9.9.9', 'create', 'X', 0), { error: 'Too many rooms from your connection' });
+    const first = made[0];
+    if (!first || 'error' in first) throw new Error('setup');
+    first.room.leave(first.seat);
+    assert.ok(!('error' in m.join(fakeConn().conn, '9.9.9.9', 'create', 'Y', 0)));
+  });
+
+  it('resume goes through the manager', () => {
+    const m = new RoomManager();
+    const made = m.join(fakeConn().conn, '1.1.1.1', 'create', 'A', 0);
+    if ('error' in made) throw new Error(made.error);
+    assert.ok(!('error' in m.resume(fakeConn().conn, made.room.code, made.seat.token)));
+    assert.deepEqual(m.resume(fakeConn().conn, 'ZZZZ', 'x'), { error: 'Room not found' });
+  });
+});
+
+describe('parseClientMsg', () => {
+  it('accepts well-formed messages', () => {
+    assert.deepEqual(parseClientMsg('{"t":"ready","v":true}'), { t: 'ready', v: true });
+    assert.equal(parseClientMsg('{"t":"join","mode":"quick","name":"A","avatar":2}')?.t, 'join');
+  });
+
+  it('parses game actions and strips unknown fields (client cannot choose `by`)', () => {
+    assert.deepEqual(parseClientMsg('{"t":"act","a":{"t":"roll","by":3}}'), { t: 'act', a: { t: 'roll' } });
+    assert.deepEqual(parseClientMsg('{"t":"act","a":{"t":"bid","amount":120}}'), { t: 'act', a: { t: 'bid', amount: 120 } });
+    assert.deepEqual(parseClientMsg('{"t":"act","a":{"t":"build","square":39}}'), { t: 'act', a: { t: 'build', square: 39 } });
+    const trade = parseClientMsg(
+      JSON.stringify({ t: 'act', a: { t: 'propose', to: 2, give: { cash: 10, props: [1, 3], jailCards: 0 }, get: { cash: 0, props: [], jailCards: 1 } } }),
+    );
+    assert.equal(trade?.t, 'act');
+  });
+
+  it('drops junk, wrong types and unknown messages', () => {
+    for (const raw of [
+      'nope',
+      '[]',
+      'null',
+      '{"t":1}',
+      '{"t":"ready","v":"yes"}',
+      '{"t":"join","mode":"x"}',
+      '{"t":"host","a":"explode"}',
+      '{"t":"zzz"}',
+      '{"t":"ping","c":1.5}',
+      '{"t":"act"}',
+      '{"t":"act","a":{"t":"hack"}}',
+      '{"t":"act","a":{"t":"bid","amount":-1}}',
+      '{"t":"act","a":{"t":"bid","amount":1.5}}',
+      '{"t":"act","a":{"t":"build","square":40}}',
+      '{"t":"act","a":{"t":"propose","to":1,"give":{"cash":-5,"props":[],"jailCards":0},"get":{"cash":0,"props":[],"jailCards":0}}}',
+      '{"t":"act","a":{"t":"propose","to":1,"give":{"cash":0,"props":["x"],"jailCards":0},"get":{"cash":0,"props":[],"jailCards":0}}}',
+    ]) {
+      assert.equal(parseClientMsg(raw), null, raw);
+    }
+  });
+});

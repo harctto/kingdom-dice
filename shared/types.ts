@@ -1,0 +1,161 @@
+// type ของ rules engine (ทั้งหมดเป็นข้อมูลล้วน serialize เป็น JSON ได้)
+
+export type Group =
+  | 'brown'
+  | 'lightblue'
+  | 'pink'
+  | 'orange'
+  | 'red'
+  | 'yellow'
+  | 'green'
+  | 'darkblue'
+  | 'railroad'
+  | 'utility';
+
+export type SquareKind = 'go' | 'property' | 'railroad' | 'utility' | 'tax' | 'chance' | 'chest' | 'jail' | 'parking' | 'gotojail';
+
+export interface Square {
+  name: string;
+  kind: SquareKind;
+  group?: Group;
+  price?: number;
+  mortgage?: number;
+  houseCost?: number;
+  /** property: [ว่าง, 1 บ้าน, 2, 3, 4, โรงแรม] */
+  rent?: readonly number[];
+  /** tax: จำนวนที่จ่าย */
+  amount?: number;
+}
+
+export type DeckName = 'chance' | 'chest';
+
+export interface PlayerState {
+  /** id ที่นั่งจาก server (ไม่จำเป็นต้องต่อเนื่อง) */
+  id: number;
+  cash: number;
+  pos: number;
+  inJail: boolean;
+  jailTurns: number;
+  /** ใบ Get Out of Jail Free ที่ถืออยู่ (จำว่ามาจากสำรับไหนเพื่อคืนถูกกอง) */
+  jailCards: DeckName[];
+  bankrupt: boolean;
+}
+
+export interface PropState {
+  owner: number | null;
+  mortgaged: boolean;
+  /** 0-4 = บ้าน, 5 = โรงแรม */
+  houses: number;
+}
+
+/** สิ่งที่ทำต่อเมื่อจ่ายหนี้ครบ */
+export type Resume = { t: 'after' } | { t: 'jailMove'; steps: number };
+
+export type Phase =
+  | { t: 'roll' } // รอทอยเต๋า (ในคุกเลือกจ่าย/ใช้บัตรได้ก่อน)
+  | { t: 'buy'; square: number } // ถึงที่ว่าง: ซื้อ หรือปฏิเสธ → ประมูล
+  | { t: 'rent'; square: number; owner: number; amount: number } // ลงช่องของคนอื่น: จ่ายค่าเช่า หรือเสนอซื้อช่องนั้น
+  | { t: 'auction'; square: number; bid: number; bidder: number | null; order: number[]; active: number[]; turn: number }
+  | { t: 'debt'; creditor: number | null; amount: number; each?: number; resume: Resume } // ต้องหาเงิน (จำนอง/ขายบ้าน) หรือล้มละลาย
+  | { t: 'end' } // จัดการทรัพย์สิน/เทรด/จบตา
+  | { t: 'over' };
+
+export interface TradeSide {
+  cash: number;
+  props: number[];
+  jailCards: number;
+}
+
+export interface Trade {
+  from: number;
+  to: number;
+  /** from ให้ to */
+  give: TradeSide;
+  /** from ได้จาก to */
+  get: TradeSide;
+}
+
+export interface GameState {
+  /** เรียงตามลำดับตา */
+  players: PlayerState[];
+  /** 40 ช่อง (เฉพาะช่องที่ซื้อได้มีความหมาย) */
+  props: PropState[];
+  current: number;
+  phase: Phase;
+  lastRoll: [number, number] | null;
+  /** จำนวน doubles ติดกันในตานี้ */
+  doubles: number;
+  /** ตานี้ทอยได้ doubles → ทอยอีกหลังจัดการช่องนี้เสร็จ */
+  rollAgain: boolean;
+  upgradeUsed: boolean; // อัพเกรดช่องที่ยืนอยู่ (ไม่ครบสี) ได้ครั้งเดียวต่อการลงช่อง
+  /** ลำดับไพ่ในสำรับ (id ที่ index 0 = ใบบนสุด). ห้ามส่งให้ client (ใช้ publicState) */
+  chance: number[];
+  chest: number[];
+  houseSupply: number;
+  hotelSupply: number;
+  trade: Trade | null;
+  /** ลำดับล้มละลาย (คนแรกที่ตกรอบอยู่หน้า) */
+  eliminated: number[];
+  turn: number;
+  winner: number | null;
+}
+
+// ---------- actions (by = player id ที่ทำ) ----------
+export type Action =
+  | { t: 'roll'; by: number }
+  | { t: 'payJail'; by: number }
+  | { t: 'useJailCard'; by: number }
+  | { t: 'buy'; by: number }
+  | { t: 'decline'; by: number }
+  | { t: 'bid'; by: number; amount: number }
+  | { t: 'pass'; by: number }
+  | { t: 'build'; by: number; square: number }
+  | { t: 'sellHouse'; by: number; square: number }
+  | { t: 'mortgage'; by: number; square: number }
+  | { t: 'unmortgage'; by: number; square: number }
+  | { t: 'payDebt'; by: number }
+  | { t: 'payRent'; by: number }
+  | { t: 'bankrupt'; by: number }
+  | { t: 'endTurn'; by: number }
+  | { t: 'propose'; by: number; to: number; give: TradeSide; get: TradeSide }
+  | { t: 'acceptTrade'; by: number }
+  | { t: 'rejectTrade'; by: number }
+  | { t: 'cancelTrade'; by: number }
+  | { t: 'forfeit'; by: number };
+
+export type PayReason = 'rent' | 'tax' | 'card' | 'fine' | 'debt' | 'fee';
+
+export type GameEvent =
+  | { t: 'roll'; player: number; dice: [number, number] }
+  | { t: 'move'; player: number; from: number; to: number }
+  | { t: 'passGo'; player: number; amount: number }
+  | { t: 'buy'; player: number; square: number; price: number }
+  | { t: 'pay'; from: number; to: number | null; amount: number; reason: PayReason }
+  | { t: 'card'; player: number; deck: DeckName; id: number; text: string }
+  | { t: 'jail'; player: number }
+  | { t: 'jailOut'; player: number; how: 'doubles' | 'fine' | 'card' }
+  | { t: 'build'; player: number; square: number; level: number }
+  | { t: 'sellHouse'; player: number; square: number; level: number }
+  | { t: 'mortgage'; player: number; square: number }
+  | { t: 'unmortgage'; player: number; square: number }
+  | { t: 'auctionStart'; square: number }
+  | { t: 'bid'; player: number; amount: number }
+  | { t: 'pass'; player: number }
+  | { t: 'auctionEnd'; square: number; winner: number | null; price: number }
+  | { t: 'debt'; player: number; creditor: number | null; amount: number }
+  | { t: 'tradeProposed'; from: number; to: number }
+  | { t: 'tradeDone'; from: number; to: number }
+  | { t: 'tradeEnded'; from: number; to: number; why: 'rejected' | 'cancelled' | 'void' }
+  | { t: 'bankrupt'; player: number; to: number | null }
+  | { t: 'turn'; player: number }
+  | { t: 'gameOver'; winner: number | null };
+
+export type ApplyResult = { ok: true; state: GameState; events: GameEvent[] } | { ok: false; error: string };
+
+/** แหล่งสุ่ม (server ใช้ crypto.randomInt, test ใช้ตัวที่กำหนดค่าได้) */
+export interface Rng {
+  /** 1-6 */
+  die(): number;
+  /** จำนวนเต็ม [0, n) */
+  int(n: number): number;
+}

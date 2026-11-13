@@ -1,0 +1,176 @@
+/* ===================== HUD ยุคกลาง (ตาม reference UI) — โหลดหลัง medieval.css ===================== */
+:root {
+  --font: 'Sarabun', 'Palatino Linotype', 'Microsoft YaHei', 'PingFang SC', 'Yu Gothic', 'Hiragino Sans', 'Malgun Gothic', 'Apple SD Gothic Neo', Georgia, sans-serif;
+  --display: 'Cinzel', 'Sarabun', 'Palatino Linotype', 'Microsoft YaHei', 'Yu Gothic', 'Malgun Gothic', Georgia, serif;
+  --plank: linear-gradient(#7a5530, #4f3419);
+  --plank-grain: repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.09) 0 2px, transparent 2px 11px);
+}
+
+body { font-size: 16px; }
+h1, h2, h3, label.field { font-family: var(--display); }
+h1 { font-size: 36px; }
+
+.ic { display: inline-block; width: 1.25em; height: 1.25em; vertical-align: middle; flex: none; }
+.ic svg { display: block; }
+.ic-inline { width: 1.1em; height: 1.1em; margin-right: 8px; }
+.ic-big { width: 72px; height: 72px; display: block; margin: 0 auto; filter: drop-shadow(0 3px 6px #000a); }
+
+.card { position: relative; }
+.lang-corner { position: absolute; top: 10px; right: 12px; display: flex; align-items: center; gap: 6px; }
+.lang-select { width: auto; min-height: 32px; padding: 2px 8px; font-size: 14px; }
+
+/* ---------- แบนเนอร์ผู้เล่น (ซ้ายบน→ขวา) ---------- */
+@keyframes bob { 50% { transform: translate(-50%, 4px); } }
+
+/* ---------- ปุ่มเครื่องมือ (ขวาบน) ---------- */
+.hud .tools { position: absolute; top: max(10px, env(safe-area-inset-top)); right: 12px; display: flex; gap: 8px; }
+.hud .tool { width: 44px; height: 44px; padding: 7px; min-height: 0; border-radius: 9px; border: 2px solid #e1b04a; background: var(--plank-grain), var(--plank); box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.2), 0 4px 0 #1a0f07, 0 7px 12px #0006; }
+.hud .tool .ic { width: 100%; height: 100%; }
+
+/* ---------- Chronicles: ม้วนกระดาษแขวนป้ายไม้ ---------- */
+.chron { position: absolute; left: 16px; top: 100px; width: 262px; pointer-events: auto; }
+.chron-sign {
+  position: relative;
+  margin: 0 18px;
+  padding: 7px 10px;
+  text-align: center;
+  font-family: var(--display);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #ffe9a2;
+  background: var(--plank-grain), var(--plank);
+  border: 2px solid #8a929a;
+  border-radius: 6px 6px 12px 12px;
+  box-shadow: inset 0 0 0 2px #2a1b10, 0 4px 10px #0008;
+  z-index: 2;
+}
+.chron-sign::before, .chron-sign::after { content: ''; position: absolute; top: -18px; width: 6px; height: 18px; background: repeating-linear-gradient(#aab2ba 0 4px, #5a626a 4px 6px); border-radius: 3px; }
+.chron-sign::before { left: 22px; }
+.chron-sign::after { right: 22px; }
+.chron-scroll {
+  position: relative;
+  margin-top: -6px;
+  padding: 22px 12px 20px;
+  background: linear-gradient(#f5e8c4, #e6d3a2);
+  border: 2px solid #b39358;
+  box-shadow: inset 0 0 18px rgba(130, 90, 30, 0.35), 0 6px 14px #0007;
+}
+.chron-scroll::before, .chron-scroll::after { content: ''; position: absolute; left: -9px; right: -9px; height: 18px; border-radius: 9px; background: linear-gradient(#d6b878, #8a6232 55%, #c9a860); box-shadow: 0 3px 5px #0007; }
+.chron-scroll::before { top: -6px; }
+.chron-scroll::after { bottom: -8px; }
+.chron-body { max-height: min(34vh, 250px); overflow-y: auto; color: #2b1d10; font-size: 13px; line-height: 1.35; scrollbar-width: thin; scrollbar-color: #8a6232 transparent; }
+.log-line { padding: 3px 0; border-bottom: 1px dotted rgba(90, 59, 34, 0.35); }
+.log-line.good { color: #1f5e2a; font-weight: 700; }
+.log-line.bad { color: #8e2a22; font-weight: 700; }
+
+/* ---------- แถบปุ่มล่าง ---------- */
+.hud .dock {
+  position: absolute;
+  left: 50%;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  min-width: min(520px, calc(100vw - 20px));
+  max-width: min(920px, calc(100vw - 20px));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 14px 18px;
+  border: 3px solid #e1b04a;
+  border-radius: 12px;
+  background: var(--plank-grain), linear-gradient(#4a3119, #2a1b10);
+  box-shadow: inset 0 0 0 2px #1a0f07, inset 0 0 0 4px rgba(225, 176, 74, 0.25), 0 10px 26px rgba(0, 0, 0, 0.65);
+}
+.hud .dock:empty { display: none; }
+.dock-note { flex: 1 1 100%; text-align: center; color: #f3e6c8; font-style: italic; }
+.dock-note.bad { color: #ff9b8a; }
+.row.center { justify-content: center; }
+
+.hud .plank {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 52px;
+  padding: 0 20px 0 10px;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #f6e6bd;
+  border: 2px solid #e1b04a;
+  border-radius: 10px;
+  background: var(--plank-grain), var(--plank);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.18), 0 4px 0 #1a0f07, 0 8px 14px #0007;
+  text-shadow: 0 2px 0 #1a0f07;
+}
+.hud .plank.big { height: 62px; font-size: 19px; padding-right: 28px; }
+.hud .plank.primary { background: var(--plank-grain), linear-gradient(#8a5f34, #55391b); color: #fff3c4; }
+.hud .plank.danger .plank-label { color: #ffb4a8; }
+.hud .plank:active:not(:disabled) { transform: translateY(3px); box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.18), 0 1px 0 #1a0f07; }
+.plank-ic { width: 28px; height: 28px; margin-left: 4px; }
+.plank-ic .ic { width: 100%; height: 100%; }
+.hud .chipbtn { min-height: 38px; padding: 0 12px; border: 2px solid #e1b04a; border-radius: 8px; font-family: var(--display); }
+.bid-input { width: 96px; min-height: 40px; text-align: center; }
+
+/* ---------- ป๊อปอัปกลางจอ ---------- */
+.turn-banner { position: absolute; top: 24%; left: 50%; transform: translateX(-50%); padding: 10px 30px; border: 3px double var(--c, #e1b04a); border-radius: 6px; background: linear-gradient(#3b2716, #1a0f07); color: #ffe9a2; font-family: var(--display); font-size: 26px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; text-shadow: 0 2px 0 #000; box-shadow: 0 0 0 2px #1a0f07, 0 12px 30px #000a; opacity: 0; pointer-events: none; white-space: nowrap; }
+.turn-banner.show { animation: banner 1.7s ease-out forwards; }
+
+.dice-pop { position: absolute; left: 50%; top: 38%; display: flex; align-items: center; gap: 12px; opacity: 0; pointer-events: none; transform: translate(-50%, -50%); }
+.dice-pop.show { animation: dicepop 2s cubic-bezier(0.2, 1.4, 0.4, 1) forwards; }
+@keyframes dicepop { 0% { opacity: 0; transform: translate(-50%, -50%) scale(0.2); } 18% { opacity: 1; transform: translate(-50%, -50%) scale(1.25); } 30% { transform: translate(-50%, -50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -80%) scale(1.05); } }
+.dice-pop .die { width: 70px; height: 70px; display: grid; place-items: center; border-radius: 14px; background: linear-gradient(#f6ecd0, #dcc796); border: 3px solid #7a4a1f; color: #24160a; font-family: var(--display); font-size: 42px; font-weight: 700; box-shadow: 0 6px 0 #4a2e12, 0 12px 22px #000a; }
+.dice-pop .op { font-family: var(--display); font-size: 40px; font-weight: 700; color: #ffe9a2; text-shadow: 0 3px 0 #000, 0 0 14px #000; }
+.dice-pop .sum { font-family: var(--display); font-size: 92px; font-weight: 800; line-height: 1; color: #ffd75a; -webkit-text-stroke: 3px #3a2108; paint-order: stroke fill; text-shadow: 0 6px 0 #3a2108, 0 0 30px #ff9d1a; }
+
+.place-pop { position: absolute; left: 50%; top: 19%; min-width: 260px; max-width: 86vw; padding: 14px 36px 12px; text-align: center; opacity: 0; pointer-events: none; transform: translateX(-50%); background: linear-gradient(#f6ead0, #e0c994); border: 3px double #7a4a1f; border-radius: 4px; box-shadow: inset 0 0 18px rgba(130, 90, 30, 0.35), 0 12px 28px #000a; }
+.place-pop.show { animation: placepop 2.4s ease-out forwards; }
+@keyframes placepop { 0% { opacity: 0; transform: translate(-50%, -26px) scale(0.8); } 14% { opacity: 1; transform: translate(-50%, 0) scale(1.06); } 22% { transform: translate(-50%, 0) scale(1); } 82% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -10px); } }
+.place-band { height: 10px; margin: -14px -36px 10px; border-bottom: 2px solid #24160a; }
+.place-name { font-family: var(--display); font-weight: 800; font-size: 28px; letter-spacing: 0.05em; color: #24160a; text-transform: uppercase; }
+
+.card-pop { position: absolute; left: 50%; top: 32%; transform: translate(-50%, -30%) scale(0.85); opacity: 0; pointer-events: none; transition: opacity 0.25s, transform 0.25s; }
+.card-pop.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+.card-face { width: min(320px, 82vw); padding: 18px; text-align: center; color: #24160a; font-family: var(--font); }
+.card-face strong { font-family: var(--display); }
+.card-face p { margin: 10px 0 0; font-size: 18px; }
+
+.modal-wrap { position: absolute; inset: 0; pointer-events: none; }
+.modal-wrap.open { pointer-events: auto; }
+.modal h2 { font-family: var(--display); }
+.sub { font-family: var(--font); }
+
+.ping { position: absolute; right: 12px; bottom: 8px; font-size: 12px; font-weight: 700; color: #cfe3cf; text-shadow: 0 1px 2px #000; pointer-events: none; }
+.ping::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: currentColor; }
+.ping.ok { color: #8fdc8a; }
+.ping.mid { color: #ffd75a; }
+.ping.bad { color: #ff8b7a; }
+
+@media (max-width: 1000px) {
+  h1 { font-size: 28px; }
+  .hud .tools { top: 138px; right: 6px; flex-direction: column; gap: 6px; }
+  .hud .tool { width: 38px; height: 38px; padding: 5px; }
+  .chron { left: 8px; top: 138px; width: min(62vw, 240px); }
+  .chron-body { max-height: 18vh; font-size: 11.5px; }
+  .hud .plank { height: 46px; font-size: 13px; padding-right: 14px; }
+  .hud .plank.big { height: 54px; font-size: 16px; }
+  .hud .dock { padding: 10px; gap: 8px; }
+  .dice-pop .sum { font-size: 70px; }
+  .dice-pop .die { width: 54px; height: 54px; font-size: 32px; }
+  .place-pop { top: 26%; }
+  .place-name { font-size: 22px; }
+  .turn-banner { font-size: 20px; top: 30%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dice-pop.show, .place-pop.show, .turn-banner.show { animation-duration: 0.01s; }
+}
+
+/* ภาษาไทยใช้ฟอนต์ Kanit ทั้ง UI */
+:root[lang='th'] {
+  --font: 'Kanit', 'Sarabun', sans-serif;
+  --display: 'Kanit', 'Sarabun', sans-serif;
+}
+:root[lang='th'] h1, :root[lang='th'] h2, :root[lang='th'] h3, :root[lang='th'] .pb-name, :root[lang='th'] .plank, :root[lang='th'] .place-name, :root[lang='th'] .turn-banner { letter-spacing: 0; text-transform: none; }

@@ -1,0 +1,288 @@
+import { square } from '../../../shared/board.ts';
+import type { GameActionMsg, PlayerInfo, RoomState } from '../../../shared/protocol.ts';
+import { whoActs } from '../../../shared/rules.ts';
+import type { GameEvent, GameState } from '../../../shared/types.ts';
+import { toast } from '../dom.ts';
+import { sfx } from '../audio.ts';
+import { cardText, onLang, sqName, t } from '../i18n.ts';
+import { Hud } from './hud.ts';
+import { GROUP_COLORS, seatStyle } from './layout.ts';
+import { GameScene } from './scene.ts';
+
+export interface GameViewOptions {
+  me: number;
+  send: (a: GameActionMsg) => void;
+  rematch: () => void;
+  leave: () => void;
+  devEnd?: () => void;
+  getPing?: () => number;
+  /** match จากแพลตฟอร์ม: ไม่มี rematch */
+  match?: boolean;
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const money = (n: number) => `$${n}`;
+
+/** ตัวคุมหน้าเกม: รับ state+events จาก server → เล่นแอนิเมชันตามลำดับ → อัปเดต HUD */
+export class GameView {
+  readonly el: HTMLElement;
+  private scene: GameScene;
+  private hud: Hud;
+  private players: PlayerInfo[] = [];
+  private queue: { state: GameState; events: GameEvent[] }[] = [];
+  private busy = false;
+  private ready = false;
+  private disposed = false;
+  private shown: GameState | null = null;
+  private offLang: () => void;
+
+  constructor(private o: GameViewOptions) {
+    this.el = document.createElement('div');
+    this.el.className = 'game-root';
+    this.scene = new GameScene(this.el);
+    this.hud = new Hud({ ...o, resetCamera: () => this.scene.resetCamera() });
+    this.el.append(this.hud.el);
+    this.scene.onTileClick = (i) => this.hud.showSquare(i);
+    this.scene.onTileHover = (i, x, y) => this.hud.showTip(i, x, y);
+    this.scene.onStep = () => sfx.step();
+    this.scene.onJump = () => sfx.whoosh();
+    window.addEventListener('keydown', this.onKey);
+    this.offLang = onLang(() => this.scene.relabel());
+  }
+
+  async start(initial: GameState): Promise<void> {
+    await this.scene.init(
+      initial.players.map((p) => p.id),
+      this.o.me,
+    );
+    if (this.disposed) return;
+    await this.scene.sync(initial, false);
+    this.shown = initial;
+    this.hud.update(initial);
+    this.ready = true;
+    this.hud.log(t('log.begins'), 'good');
+    void this.pump();
+  }
+
+  setRoom(players: PlayerInfo[], state: RoomState, hostId: number): void {
+    this.players = players;
+    this.hud.setPlayers(players);
+    this.hud.setRoom(state, hostId);
+  }
+
+  /** นาฬิกานับถอยหลังเวลาตัดสินใจ (turnMs ไม่มี = บอทเล่นอยู่/เกมจบ → ซ่อน) */
+  setTurnTimer(state: GameState, turnMs?: number): void {
+    this.hud.setTurnTimer(turnMs === undefined || state.phase.t === 'over' ? null : { endsAt: Date.now() + turnMs, who: whoActs(state)[0] ?? -1 });
+  }
+
+  onGame(state: GameState, events: GameEvent[], turnMs?: number): void {
+    this.setTurnTimer(state, turnMs); // ตั้งทันทีที่ server ส่ง (ไม่รอคิวแอนิเมชัน)
+    this.queue.push({ state, events });
+    void this.pump();
+  }
+
+  private name(id: number | null): string {
+    if (id === null) return t('hud.bank');
+    return this.players.find((p) => p.id === id)?.name ?? t('hud.player', { n: id + 1 });
+  }
+
+  private async pump(): Promise<void> {
+    if (this.busy || !this.ready) return;
+    this.busy = true;
+    try {
+      while (this.queue.length && !this.disposed) {
+        const { state, events } = this.queue.shift()!;
+        // ถ้ามีงานค้างเยอะ (เช่น กลับมาจากแท็บเบื้องหลัง) ข้ามแอนิเมชัน
+        const skip = this.queue.length > 3;
+        if (!skip) {
+          for (let k = 0; k < events.length; k++) {
+            try {
+              await this.play(events, k, state);
+            } catch (e) {
+              console.warn('animation failed', e);
+            }
+          }
+        }
+        await this.scene.endDiceCam();
+        await this.scene.sync(state, !skip, true);
+        this.shown = state;
+        this.hud.update(state);
+        for (const e of events) if (e.t === 'gameOver') this.hud.log(t('log.over'), 'good');
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private placeColor(i: number): string {
+    const sq = square(i);
+    return GROUP_COLORS[sq.group ?? ''] ?? (sq.kind === 'gotojail' ? '#9b2d20' : '#c9922e');
+  }
+
+  private async play(events: GameEvent[], k: number, after: GameState): Promise<void> {
+    const e = events[k]!;
+    const next = events[k + 1];
+    const sc = this.scene;
+    const log = (txt: string, tone: 'normal' | 'good' | 'bad' = 'normal') => this.hud.log(txt, tone);
+    void after;
+    switch (e.t) {
+      case 'turn':
+        this.hud.showTurn(e.player === this.o.me ? t('banner.yourTurn') : t('banner.turn', { name: this.name(e.player) }), seatStyle(e.player).css);
+        log(t('log.turn', { name: this.name(e.player) }));
+        if (e.player === this.o.me) sfx.bell();
+        break;
+      case 'roll': {
+        const [a, b] = e.dice;
+        log(`${t('log.roll', { name: this.name(e.player), a, b, s: a + b })}${a === b ? ` ${t('log.doubles')}` : ''}`);
+        sfx.dice();
+        // ซูมเข้าหาเต๋า → ทอย → เลขเด้งกลางจอ
+        await sc.diceCam(async () => {
+          await sc.rollDice(a, b);
+          this.hud.showDice(a, b);
+          await sleep(950);
+        });
+        // ไม่มีการเดินตามมา → ซูมออกเอง
+        if (!events.slice(k + 1, k + 4).some((x) => x.t === 'move')) await sc.endDiceCam();
+        break;
+      }
+      case 'move': {
+        const forward = (e.to - e.from + 40) % 40;
+        const back = (e.from - e.to + 40) % 40;
+        await sc.followWhile(e.player, async () => {
+          if (next?.t === 'jail' || forward === 0) await sc.jump(e.player, e.to);
+          else if (forward <= 12) await sc.walk(e.player, Array.from({ length: forward }, (_, i) => (e.from + i + 1) % 40));
+          else if (back <= 3) await sc.walk(e.player, Array.from({ length: back }, (_, i) => (e.from - i - 1 + 40) % 40));
+          else await sc.jump(e.player, e.to);
+          // หยุดที่ช่องไหน → ป๊อปอัปชื่อพื้นที่กลางจอ (ถ้ากำลังเข้าคุก ป๊อปอัปของคุกจะขึ้นแทน)
+          if (next?.t !== 'jail') {
+            this.hud.showPlace(sqName(e.to), this.placeColor(e.to));
+            await sleep(1100);
+          }
+        });
+        break;
+      }
+      case 'passGo':
+        log(t('log.passGo', { name: this.name(e.player), amt: money(e.amount) }), 'good');
+        sc.floatText(`+${money(e.amount)}`, 0, '#9be08a');
+        if (e.player === this.o.me) sfx.coins();
+        break;
+      case 'buy':
+        log(t('log.buy', { name: this.name(e.player), place: sqName(e.square), amt: money(e.price) }), 'good');
+        sc.floatText(`-${money(e.price)}`, e.square, '#ffd58a');
+        sfx.buy();
+        void sc.react(e.player, 'Cheering', 1200);
+        await sleep(450);
+        break;
+      case 'pay': {
+        log(t('log.pay', { from: this.name(e.from), to: this.name(e.to), amt: money(e.amount), why: t(`why.${e.reason}`) }), e.from === this.o.me ? 'bad' : 'normal');
+        sc.floatText(`-${money(e.amount)}`, sc.pieceSquare(e.from), '#ff9b8a');
+        if (e.to !== null) sc.floatText(`+${money(e.amount)}`, sc.pieceSquare(e.to), '#9be08a');
+        if (e.reason === 'rent') void sc.react(e.from, 'Hit_A', 900);
+        if (e.reason === 'rent') sfx.rent();
+        else sfx.pay();
+        if (e.to === this.o.me) sfx.coin();
+        await sleep(500);
+        break;
+      }
+      case 'card': {
+        const text = cardText(e.deck, e.id);
+        log(t('log.draw', { name: this.name(e.player), text }));
+        this.hud.showCard(e.deck, text);
+        sfx.card();
+        await sleep(2400);
+        break;
+      }
+      case 'jail':
+        log(t('log.jail', { name: this.name(e.player) }), e.player === this.o.me ? 'bad' : 'normal');
+        sc.setJail(e.player, true);
+        sfx.jail();
+        this.hud.showPlace(t('place.goJail'), '#9b2d20');
+        await sleep(1200);
+        break;
+      case 'jailOut':
+        log(t('log.jailOut', { name: this.name(e.player), how: t(`how.${e.how}`) }), 'good');
+        sc.setJail(e.player, false);
+        sfx.chime();
+        break;
+      case 'build':
+        sfx.hammer();
+        log(t('log.build', { name: this.name(e.player), place: sqName(e.square), what: e.level === 5 ? t('info.hotelWord') : t('info.houses', { n: e.level }) }));
+        break;
+      case 'sellHouse':
+        sfx.hammer();
+        log(t('log.sell', { name: this.name(e.player), place: sqName(e.square) }));
+        break;
+      case 'mortgage':
+        sfx.clink();
+        log(t('log.mortgage', { name: this.name(e.player), place: sqName(e.square) }));
+        break;
+      case 'unmortgage':
+        sfx.coin();
+        log(t('log.unmortgage', { name: this.name(e.player), place: sqName(e.square) }));
+        break;
+      case 'auctionStart':
+        sfx.gavel();
+        log(t('log.auction', { place: sqName(e.square) }));
+        break;
+      case 'bid':
+        sfx.click();
+        log(t('log.bid', { name: this.name(e.player), amt: money(e.amount) }));
+        break;
+      case 'pass':
+        log(t('log.passes', { name: this.name(e.player) }));
+        break;
+      case 'auctionEnd':
+        sfx.gavel();
+        log(e.winner === null ? t('log.unsold', { place: sqName(e.square) }) : t('log.auctionWon', { name: this.name(e.winner), place: sqName(e.square), amt: money(e.price) }), e.winner === null ? 'normal' : 'good');
+        break;
+      case 'debt':
+        log(t('log.debt', { name: this.name(e.player), to: this.name(e.creditor), amt: money(e.amount) }), 'bad');
+        break;
+      case 'tradeProposed':
+        log(t('log.tradeProposed', { a: this.name(e.from), b: this.name(e.to) }));
+        if (e.to === this.o.me) {
+          toast(t('toast.tradeOffer', { name: this.name(e.from) }), 'info');
+          sfx.chime();
+        }
+        break;
+      case 'tradeDone':
+        sfx.coins();
+        log(t('log.tradeDone', { a: this.name(e.from), b: this.name(e.to) }), 'good');
+        break;
+      case 'tradeEnded':
+        log(t('log.tradeEnded', { why: t(`tradeWhy.${e.why}`) }));
+        break;
+      case 'bankrupt':
+        log(e.to !== null ? t('log.bankruptTo', { name: this.name(e.player), to: this.name(e.to) }) : t('log.bankrupt', { name: this.name(e.player) }), 'bad');
+        sfx.lose();
+        await sc.react(e.player, 'Death_A', 1300);
+        sc.hidePiece(e.player);
+        break;
+      case 'gameOver':
+        if (e.winner !== null) {
+          log(t('log.wins', { name: this.name(e.winner) }), 'good');
+          if (e.winner === this.o.me) sfx.win();
+          await sc.react(e.winner, 'Cheering', 1500);
+        }
+        break;
+    }
+  }
+
+  private onKey = (e: KeyboardEvent): void => {
+    if (e.key === 'r' || e.key === 'R') this.scene.resetCamera();
+    if (e.key === 'm' || e.key === 'M') sfx.toggleMusic();
+  };
+
+  get current(): GameState | null {
+    return this.shown;
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    window.removeEventListener('keydown', this.onKey);
+    this.offLang();
+    this.hud.dispose();
+    this.scene.dispose();
+    this.el.remove();
+  }
+}

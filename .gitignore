@@ -1,0 +1,10 @@
+node_modules
+dist
+.env.local
+pending-results.json
+.playwright-mcp
+*.zip
+.env
+.naka-pending.json
+.impeccable
+store-assets/_src/_serve.cjs

@@ -1,0 +1,123 @@
+/* ===================== แบนเนอร์ผู้เล่น + ปุ่มตราประทับ (สร้างด้วย CSS, ใช้รูปเฉพาะธง) — โหลดหลังสุด ===================== */
+
+/* ---------- แบนเนอร์ผู้เล่น ---------- */
+.hud .pbs { position: absolute; top: max(12px, env(safe-area-inset-top)); left: 12px; width: clamp(290px, 24vw, 340px); display: flex; flex-direction: column; gap: 24px; pointer-events: none; }
+.hud .pb {
+  pointer-events: auto;
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  height: 56px;
+  padding: 0 0 0 40px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: #fff7df;
+  text-align: left;
+  letter-spacing: 0;
+  filter: drop-shadow(0 4px 5px rgba(0, 0, 0, 0.55));
+}
+.hud .pb.turn { filter: drop-shadow(0 0 3px #fff3a8) drop-shadow(0 0 14px #ffd75a) drop-shadow(0 4px 5px rgba(0, 0, 0, 0.55)); }
+.hud .pb.out { opacity: 0.5; filter: grayscale(0.7) drop-shadow(0 4px 5px rgba(0, 0, 0, 0.55)); }
+.pb-cap { position: absolute; left: -2px; top: -10px; width: 58px; height: 78px; z-index: 2; pointer-events: none; background: var(--cap) 0 0 / 100% 100% no-repeat; }
+.hud .pb.c-blue { --cap: url(/assets/ui/cap_blue.png); }
+.hud .pb.c-red { --cap: url(/assets/ui/cap_red.png); }
+.hud .pb.c-green { --cap: url(/assets/ui/cap_green.png); }
+.hud .pb.c-yellow { --cap: url(/assets/ui/cap_yellow.png); }
+.pb-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 24px;
+  border: 2px solid #e8b73e;
+  border-radius: 4px 9px 9px 4px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(0, 0, 0, 0.34)),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.09) 0 2px, transparent 2px 11px),
+    color-mix(in srgb, var(--c) 58%, #2a1b10);
+  box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.45);
+  text-shadow: 0 1px 2px #000b;
+}
+.pb-name { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; font-family: var(--display); font-weight: 700; font-size: 14px; line-height: 1.15; letter-spacing: 0.02em; }
+.pb-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pb-name small { font-family: var(--font); font-size: 11px; font-weight: 600; letter-spacing: 0; color: #ffe7a8; }
+.pb-rank { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; font-family: var(--display); font-weight: 800; font-size: 17px; line-height: 1; color: #fff; background: linear-gradient(#8e98a1, #5f6a73); border: 2px solid #1a0f07; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 2px 3px #0009; text-shadow: 0 1px 1px #000; }
+.pb-rank.r1 { background: linear-gradient(#ffe27a, #d9a93f); color: #2b1d10; text-shadow: none; }
+.pb-rank.r2 { background: linear-gradient(#f1f5f8, #a8b2bb); color: #1f2a33; text-shadow: none; }
+.pb-rank.r3 { background: linear-gradient(#f0b17a, #b3682d); color: #2b1d10; text-shadow: none; }
+.pb-stats { flex: none; min-width: 72px; display: flex; flex-direction: column; justify-content: center; gap: 3px; }
+.pb-stat { display: flex; align-items: center; justify-content: flex-end; gap: 5px; padding: 1px 7px 1px 4px; border-radius: 10px; background: rgba(0, 0, 0, 0.38); font-weight: 800; font-size: 13px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.pb-stat .ic { width: 16px; height: 16px; margin-right: auto; }
+.pb-stat.cash { color: #ffe9a2; }
+.pb-arrow { position: absolute; left: -16px; top: 50%; transform: translateY(-50%); color: #ffe27a; font-size: 18px; text-shadow: 0 2px 0 #000; animation: nudge 1s ease-in-out infinite; pointer-events: none; z-index: 3; }
+@keyframes nudge { 50% { transform: translate(4px, -50%); } }
+
+/* ---------- ปุ่มตราประทับ: แผ่นไม้ CSS + ตราประทับ SVG ที่ไอคอนอยู่กึ่งกลางตรา ---------- */
+.hud .plank.v-seal {
+  position: relative;
+  height: 56px;
+  min-width: 0;
+  margin-left: 30px;
+  padding: 0 28px 0 52px;
+  justify-content: center;
+  border: 2px solid #e8b73e;
+  border-radius: 12px;
+  background: var(--plank-grain), linear-gradient(#8a5f34, #55391b);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.2), inset 0 0 0 2px #1a0f07, 0 4px 0 #1a0f07, 0 8px 14px #0007;
+  filter: none;
+}
+.hud .plank.v-seal.big { height: 64px; font-size: 20px; padding: 0 32px 0 60px; }
+.hud .plank.v-seal:hover:not(:disabled) { filter: brightness(1.12); }
+.hud .plank.v-seal .seal { position: absolute; left: -32px; top: 50%; width: 76px; height: 76px; transform: translateY(-50%); display: grid; place-items: center; filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.65)); pointer-events: none; }
+.hud .plank.v-seal.big .seal { width: 86px; height: 86px; left: -36px; }
+.seal > .seal-bg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.seal > .seal-ic { position: relative; width: 44%; height: 44%; display: grid; place-items: center; }
+.seal-ic .ic { width: 100%; height: 100%; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.6)); }
+
+@media (max-width: 1000px) {
+  .hud .pbs { left: 8px; right: 8px; width: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 8px; }
+  .hud .pb { height: 44px; padding-left: 30px; }
+  .pb-cap { left: -3px; top: -8px; width: 42px; height: 58px; }
+  .pb-box { padding: 0 5px 0 17px; gap: 4px; }
+  .pb-name { font-size: 11px; }
+  .pb-name small { display: none; }
+  .pb-rank { width: 24px; height: 24px; font-size: 13px; }
+  .pb-stats { min-width: 58px; gap: 2px; }
+  .pb-stat { font-size: 11px; padding: 0 5px 0 3px; }
+  .pb-stat .ic { width: 12px; height: 12px; }
+  .hud .plank.v-seal { height: 48px; padding: 0 20px 0 42px; margin-left: 24px; font-size: 14px; }
+  .hud .plank.v-seal.big { height: 54px; font-size: 16px; padding-left: 48px; }
+  .hud .plank.v-seal .seal { width: 62px; height: 62px; left: -26px; }
+  .hud .plank.v-seal.big .seal { width: 70px; height: 70px; left: -30px; }
+}
+@media (prefers-reduced-motion: reduce) { .pb-arrow { animation: none; } }
+
+/* ปุ่มเสียง */
+.hud .tool { position: relative; }
+.hud .tool.t-sound { background-image: url(/assets/ui/ib_sound.png); }
+.hud .tool.t-sound.off { filter: grayscale(0.85) brightness(0.8) drop-shadow(0 4px 4px rgba(0, 0, 0, 0.55)); }
+.hud .tool.t-sound.off::after { content: ''; position: absolute; left: 9px; right: 9px; top: 50%; height: 4px; border-radius: 2px; background: #ff7a6a; box-shadow: 0 0 0 1px #2a1b10; transform: rotate(-40deg); }
+.hud .tool.t-music { background-image: url(/assets/ui/round_wood.png); display: grid; place-items: center; }
+.hud .tool.t-music .ic { width: 26px; height: 26px; }
+.hud .tool.t-music.off { filter: grayscale(0.85) brightness(0.8) drop-shadow(0 4px 4px rgba(0, 0, 0, 0.55)); }
+.hud .tool.t-music.off::after { content: ''; position: absolute; left: 9px; right: 9px; top: 50%; height: 4px; border-radius: 2px; background: #ff7a6a; box-shadow: 0 0 0 1px #2a1b10; transform: rotate(-40deg); }
+
+/* หลอดเสียงเพลง */
+.hud .volwrap { align-self: center; width: 96px; height: 22px; display: grid; align-items: center; padding: 0 8px; border-radius: 11px; background: linear-gradient(#5a3b1e, #3b2410); box-shadow: 0 0 0 2px #2a1b10, 0 0 0 3px #c9a24a, 0 4px 6px rgba(0, 0, 0, 0.5); }
+.hud .vol { width: 100%; margin: 0; height: 14px; background: transparent; -webkit-appearance: none; appearance: none; cursor: pointer; }
+.hud .vol::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: #1d1209; box-shadow: inset 0 1px 2px #000; }
+.hud .vol::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -4px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ffe08a, #c9902a); box-shadow: 0 0 0 1.5px #2a1b10; }
+.hud .vol::-moz-range-track { height: 6px; border-radius: 3px; background: #1d1209; }
+.hud .vol::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ffe08a, #c9902a); box-shadow: 0 0 0 1.5px #2a1b10; }
+@media (max-width: 1000px) { .hud .volwrap { width: 46px; padding: 0 5px; } }
+
+/* นาฬิกานับถอยหลังเวลาตัดสินใจ (AFK) */
+.hud .turn-timer { position: absolute; left: 50%; top: max(10px, env(safe-area-inset-top)); transform: translateX(-50%); padding: 5px 14px; border-radius: 14px; font-weight: 700; font-size: 14px; color: #f3e3bd; background: linear-gradient(#5a3b1e, #3b2410); box-shadow: 0 0 0 2px #2a1b10, 0 0 0 3px #c9a24a, 0 4px 8px rgba(0, 0, 0, 0.5); opacity: 0; pointer-events: none; transition: opacity 0.2s; white-space: nowrap; }
+.hud .turn-timer.show { opacity: 0.95; }
+.hud .turn-timer.mine { color: #ffe08a; }
+.hud .turn-timer.low { color: #ff9b8a; animation: timer-pulse 1s ease-in-out infinite; }
+@keyframes timer-pulse { 50% { transform: translateX(-50%) scale(1.08); } }
+@media (max-width: 1000px) { .hud .turn-timer { top: auto; bottom: 170px; } }
