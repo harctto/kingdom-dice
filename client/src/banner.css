@@ -121,3 +121,28 @@
 .hud .turn-timer.low { color: #ff9b8a; animation: timer-pulse 1s ease-in-out infinite; }
 @keyframes timer-pulse { 50% { transform: translateX(-50%) scale(1.08); } }
 @media (max-width: 1000px) { .hud .turn-timer { top: auto; bottom: 170px; } }
+
+/* ป้ายบอกว่าตาใคร: สีผู้เล่น + ชื่อ + เวลาที่เหลือ (ใหญ่กว่าเดิมให้เห็นชัด) */
+.hud .turn-timer { display: flex; align-items: center; gap: 10px; padding: 7px 18px; font-size: 17px; border-radius: 16px; box-shadow: 0 0 0 2px #2a1b10, 0 0 0 4px var(--c, #c9a24a), 0 5px 12px rgba(0, 0, 0, 0.55); }
+.hud .turn-timer .pdot { width: 16px; height: 16px; box-shadow: 0 0 0 2px #fff6d2, 0 0 10px var(--c, #fff); }
+.hud .turn-timer b { font-weight: 800; letter-spacing: 0.03em; }
+.hud .turn-timer .tt { min-width: 3.2em; padding: 1px 9px; text-align: center; border-radius: 10px; background: rgba(0, 0, 0, 0.35); font-variant-numeric: tabular-nums; }
+.hud .turn-timer.show { opacity: 1; }
+.hud .turn-timer.mine { background: linear-gradient(#7a4f1f, #4d2f12); animation: turn-glow 1.6s ease-in-out infinite; }
+@keyframes turn-glow { 50% { filter: brightness(1.25) drop-shadow(0 0 10px var(--c, #ffd75a)); } }
+
+/* นาฬิกาเวลาเกม */
+.hud .game-clock { position: absolute; left: 50%; top: calc(max(10px, env(safe-area-inset-top)) + 50px); transform: translateX(-50%); padding: 2px 12px; border-radius: 10px; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; color: #f3e3bd; background: rgba(40, 24, 12, 0.72); box-shadow: 0 0 0 1px #c9a24a; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+.hud .game-clock.show { opacity: 0.9; }
+@media (max-width: 1000px) {
+  .hud .turn-timer { font-size: 15px; padding: 5px 12px; gap: 8px; max-width: 94vw; }
+  .hud .game-clock { top: auto; bottom: 28px; left: auto; right: 12px; transform: none; }
+}
+
+/* ปุ่มทอยอัตโนมัติ */
+.hud .tool.t-auto { background-image: url(/assets/ui/round_wood.png); display: grid; place-items: center; }
+.hud .tool.t-auto .ic { width: 26px; height: 26px; }
+.hud .tool.t-auto.on { filter: drop-shadow(0 0 3px #fff3a8) drop-shadow(0 0 10px #ffd75a); }
+.hud .tool.t-auto.off { filter: grayscale(0.85) brightness(0.8) drop-shadow(0 4px 4px rgba(0, 0, 0, 0.55)); }
+.hud .tool.t-auto.off::after { content: ''; position: absolute; left: 9px; right: 9px; top: 50%; height: 4px; border-radius: 2px; background: #ff7a6a; box-shadow: 0 0 0 1px #2a1b10; transform: rotate(-40deg); }
+.dock-note.out-rank { font-style: normal; font-weight: 700; color: #ffe08a; }

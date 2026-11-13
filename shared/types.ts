@@ -88,6 +88,8 @@ export interface GameState {
   /** ตานี้ทอยได้ doubles → ทอยอีกหลังจัดการช่องนี้เสร็จ */
   rollAgain: boolean;
   upgradeUsed: boolean; // อัพเกรดช่องที่ยืนอยู่ (ไม่ครบสี) ได้ครั้งเดียวต่อการลงช่อง
+  /** เดินลงช่องแล้วในตานี้ (ต้น turn = false: ยังอัพเกรดช่องที่ยืนอยู่แบบไม่ครบสีไม่ได้) */
+  moved: boolean;
   /** ลำดับไพ่ในสำรับ (id ที่ index 0 = ใบบนสุด). ห้ามส่งให้ client (ใช้ publicState) */
   chance: number[];
   chest: number[];
@@ -106,7 +108,8 @@ export type Action =
   | { t: 'payJail'; by: number }
   | { t: 'useJailCard'; by: number }
   | { t: 'buy'; by: number }
-  | { t: 'decline'; by: number }
+  | { t: 'decline'; by: number } // ไม่ซื้อ (ช่องยังว่าง ไม่ประมูล)
+  | { t: 'auction'; by: number } // ไม่ซื้อเอง เปิดประมูลช่องนี้
   | { t: 'bid'; by: number; amount: number }
   | { t: 'pass'; by: number }
   | { t: 'build'; by: number; square: number }
@@ -135,9 +138,9 @@ export type GameEvent =
   | { t: 'jail'; player: number }
   | { t: 'jailOut'; player: number; how: 'doubles' | 'fine' | 'card' }
   | { t: 'build'; player: number; square: number; level: number }
-  | { t: 'sellHouse'; player: number; square: number; level: number }
-  | { t: 'mortgage'; player: number; square: number }
-  | { t: 'unmortgage'; player: number; square: number }
+  | { t: 'sellHouse'; player: number; square: number; level: number; amount: number }
+  | { t: 'mortgage'; player: number; square: number; amount: number }
+  | { t: 'unmortgage'; player: number; square: number; amount: number }
   | { t: 'auctionStart'; square: number }
   | { t: 'bid'; player: number; amount: number }
   | { t: 'pass'; player: number }

@@ -81,6 +81,7 @@ export class Room {
   private stateAt: number;
   private botAt = 0;
   private turnAt = 0; // เวลาที่ผู้ถึงตาต้องตัดสินใจก่อน (ms ตาม clock)
+  private gameAt = 0; // เวลาที่เกมเริ่ม (ms ตาม clock)
   private botMem: BotMemory = newBotMemory();
   private readonly clock: () => number;
   private readonly env: RoomEnv;
@@ -323,6 +324,7 @@ export class Room {
     );
     this.botAt = this.clock() + BOT_DELAY_MS;
     this.turnAt = this.clock() + TURN_SEC * 1000;
+    this.gameAt = this.clock();
     this.botMem = newBotMemory();
     for (const s of this.occupied()) {
       s.afk = 0;
@@ -378,6 +380,13 @@ export class Room {
   private actor(): Seat | null {
     const who = this.game ? whoActs(this.game)[0] : undefined;
     return who === undefined ? null : this.seatOf(who);
+  }
+
+  /** ผู้เล่นจริงที่ยังไม่ล้มละลายเหลืออยู่ไหม (false = เหลือแต่บอท) */
+  private noHumanAlive(): boolean {
+    const g = this.game;
+    if (!g || g.phase.t === 'over') return false;
+    return !g.players.some((p) => !p.bankrupt && this.seatOf(p.id)?.bot === false);
   }
 
   /** บอทเล่นแทนอยู่ไหม: ที่นั่งบอท หรือคนที่หมดเวลาในตานี้ (จนจบตา) */
@@ -471,6 +480,8 @@ export class Room {
     } else if (this.state === 'ended' && now - this.stateAt > ENDED_MAX_WAIT_SEC * 1000) {
       return this.close('result timeout');
     } else if (this.state === 'playing') {
+      // ไม่เหลือคนจริงที่ยังอยู่ในเกม (ล้มละลาย/ออก/หมดเวลาจนบอทรับที่นั่ง) → ตัดสินอันดับตอนนี้เลย ไม่ต้องรอบอทเล่นกันเอง
+      if (this.noHumanAlive()) return this.finish();
       this.runBot(now);
       if (this.closed) return;
     }
@@ -554,6 +565,7 @@ export class Room {
       opts: { ...this.opts },
       startsIn: -1,
       ...(this.match ? { match: true } : {}),
+      ...(this.state === 'playing' ? { elapsedMs: Math.max(0, this.clock() - this.gameAt) } : {}),
     };
     for (const s of this.occupied()) s.conn?.send(msg);
   }

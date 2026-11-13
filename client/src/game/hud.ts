@@ -25,6 +25,22 @@ export interface HudOptions {
 
 const money = (n: number) => `$${n}`;
 
+const AUTO_KEY = 'kingdom.autoRoll';
+function readAuto(): boolean {
+  try {
+    return localStorage.getItem(AUTO_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+function writeAuto(v: boolean): void {
+  try {
+    localStorage.setItem(AUTO_KEY, v ? '1' : '0');
+  } catch {
+    /* ไม่มี storage ก็ใช้ได้ แค่จำค่าไม่ได้ */
+  }
+}
+
 /** ปุ่มและหน้าต่างทั้งหมดของเกม (DOM ซ้อนทับ canvas) สไตล์ป้ายไม้/ธง/ม้วนกระดาษยุคกลาง */
 export class Hud {
   readonly el: HTMLElement;
@@ -39,6 +55,11 @@ export class Hud {
   private placePop = h('div', { class: 'place-pop' });
   private ping = h('div', { class: 'ping' });
   private timerEl = h('div', { class: 'turn-timer' });
+  private clockEl = h('div', { class: 'game-clock' });
+  private clockStart: number | null = null;
+  private autoRoll = readAuto();
+  private autoKey = '';
+  private autoTimer = 0;
   private timer: { endsAt: number; who: number } | null = null;
   private tip = h('div', { class: 'tile-tip' });
   private state: GameState | null = null;
@@ -51,6 +72,7 @@ export class Hud {
   private offLang: () => void;
   private offSound: () => void;
   private pingTimer = 0;
+  private syncAutoBtn: () => void = () => {};
 
   constructor(private o: HudOptions) {
     const tool = (cls: string, label: () => string, fn: () => void, inner?: Node) => {
@@ -66,6 +88,22 @@ export class Hud {
     vol.addEventListener('input', () => sfx.setMusicVol(Number(vol.value) / 100));
     vol.addEventListener('pointerdown', () => sfx.unlock());
     const volWrap = h('div', { class: 'volwrap' }, vol);
+    const autoBtn = tool('t-auto', () => (this.autoRoll ? t('hud.autoRollOn') : t('hud.autoRollOff')), () => {
+      this.autoRoll = !this.autoRoll;
+      writeAuto(this.autoRoll);
+      syncAuto();
+      this.render();
+    }, icon('dice'));
+    const syncAuto = () => {
+      const label = this.autoRoll ? t('hud.autoRollOn') : t('hud.autoRollOff');
+      autoBtn.classList.toggle('on', this.autoRoll);
+      autoBtn.classList.toggle('off', !this.autoRoll);
+      autoBtn.setAttribute('aria-label', label);
+      autoBtn.setAttribute('aria-pressed', String(this.autoRoll));
+      autoBtn.title = label;
+    };
+    syncAuto();
+    this.syncAutoBtn = syncAuto;
     const syncSound = () => {
       vol.value = String(Math.round((sfx.musicMuted ? 0 : sfx.musicVol) * 100));
       vol.setAttribute('aria-label', t('hud.musicVol'));
@@ -79,6 +117,7 @@ export class Hud {
       'div',
       { class: 'tools' },
       tool('t-lang', () => t('hud.language'), () => this.open({ t: 'lang' }), icon('globe')),
+      autoBtn,
       soundBtn,
       musicBtn,
       volWrap,
@@ -86,8 +125,11 @@ export class Hud {
       tool('t-gear', () => t('modal.menu'), () => this.open({ t: 'menu' })),
     );
     const chron = h('div', { class: 'chron' }, h('div', { class: 'chron-sign' }, this.chronTitle), h('div', { class: 'chron-scroll' }, this.logBody));
-    this.el = h('div', { class: 'hud' }, this.banners, tools, chron, this.turnBanner, this.placePop, this.dicePop, this.cardPop, this.dock, this.timerEl, this.ping, this.tip, this.modal);
-    this.offLang = onLang(() => this.render());
+    this.el = h('div', { class: 'hud' }, this.banners, tools, chron, this.turnBanner, this.placePop, this.dicePop, this.cardPop, this.dock, this.timerEl, this.clockEl, this.ping, this.tip, this.modal);
+    this.offLang = onLang(() => {
+      this.syncAutoBtn();
+      this.render();
+    });
     this.pingTimer = window.setInterval(() => {
       this.updatePing();
       this.updateTimer();
@@ -99,6 +141,7 @@ export class Hud {
     this.offLang();
     this.offSound();
     clearInterval(this.pingTimer);
+    clearTimeout(this.autoTimer);
   }
 
   // ---------- inputs from the view ----------
@@ -181,16 +224,35 @@ export class Hud {
     this.updateTimer();
   }
 
+  /** เวลาที่เกมเริ่ม (ms ตามนาฬิกาเครื่องนี้) สำหรับนาฬิกาเวลาเกม */
+  setClock(startMs: number | null): void {
+    this.clockStart = startMs;
+    this.updateTimer();
+  }
+
+  /** ป้ายบอกว่าตาใคร (+ นับถอยหลังถ้าเป็นคนจริง) และนาฬิกาเวลาเกม */
   private updateTimer(): void {
-    const tm = this.timer;
-    if (!tm) {
+    const s = this.state;
+    const live = s !== null && s.phase.t !== 'over' && this.roomState !== 'ended';
+    if (this.clockStart !== null && this.roomState !== 'ended') {
+      const sec = Math.max(0, Math.floor((Date.now() - this.clockStart) / 1000));
+      const mm = Math.floor(sec / 60);
+      this.clockEl.textContent = `⏱ ${String(mm).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+      this.clockEl.title = t('hud.clock');
+      this.clockEl.classList.add('show');
+    } else this.clockEl.classList.remove('show');
+    if (!live || !s) {
       this.timerEl.classList.remove('show');
       return;
     }
-    const left = Math.max(0, Math.ceil((tm.endsAt - Date.now()) / 1000));
-    const mine = tm.who === this.o.me;
-    this.timerEl.textContent = mine ? t('hud.timerMine', { s: left }) : t('hud.timerOther', { name: this.name(tm.who), s: left });
-    this.timerEl.className = `turn-timer show${mine ? ' mine' : ''}${left <= 10 ? ' low' : ''}`;
+    const acting = whoActs(s)[0] ?? s.current;
+    const mine = acting === this.o.me;
+    const name = this.name(acting);
+    const label = acting === s.current ? (mine ? t('banner.yourTurn') : t('banner.turn', { name })) : mine ? t('hud.respondMine') : t('hud.respond', { name });
+    const left = this.timer ? Math.max(0, Math.ceil((this.timer.endsAt - Date.now()) / 1000)) : null;
+    this.timerEl.style.setProperty('--c', seatStyle(acting).css);
+    this.timerEl.replaceChildren(this.dot(acting), h('b', {}, label), left === null ? h('span', { class: 'tt' }, '🤖') : h('span', { class: 'tt' }, t('hud.secs', { s: left })));
+    this.timerEl.className = `turn-timer show${mine ? ' mine' : ''}${left !== null && left <= 10 ? ' low' : ''}`;
   }
 
   private updatePing(): void {
@@ -297,7 +359,11 @@ export class Hud {
 
     if (s.phase.t === 'over') return void this.dock.replaceChildren();
     if (mine?.bankrupt) {
+      // ล้มละลายแล้ว: อันดับของเราแน่นอนแล้ว (คนตกรอบทีหลังอยู่เหนือกว่า) ออกจากเกมได้ทันที
+      const rank = standings(s).find((r) => r.playerId === me)?.rank;
       kids.push(h('div', { class: 'dock-note' }, t('hud.out')));
+      if (rank) kids.push(h('div', { class: 'dock-note out-rank' }, t('hud.outRank', { n: rank })));
+      kids.push(this.plank(t('hud.leaveNow'), () => this.o.leave(), { seal: true, big: true, icon: 'next' }));
       return put();
     }
 
@@ -334,14 +400,19 @@ export class Hud {
           if (cur.jailCards.length) kids.push(this.plank(t('hud.useCard'), () => this.act({ t: 'useJailCard' }), { variant: 'scroll' }));
         }
         kids.push(this.plank(t('hud.roll'), () => this.act({ t: 'roll' }), { seal: true, big: true, icon: 'dice' }));
+        if (this.autoRoll && !cur.inJail) this.scheduleAutoRoll(s);
         kids.push(this.upgradeBtn(s, cur));
         kids.push(this.plank(t('hud.properties'), () => this.open({ t: 'props', who: me }), { variant: 'scroll' }), this.plank(t('hud.trade'), () => this.open({ t: 'trade' }), { variant: 'iron', icon: 'swap' }));
         break;
       case 'buy': {
         const sq = square(ph.square);
+        const price = sq.price as number;
+        const afford = cur.cash >= price;
         kids.push(this.propertyCard(ph.square));
-        kids.push(this.plank(t('hud.buy', { amt: money(sq.price as number) }), () => this.act({ t: 'buy' }), { seal: true, big: true, icon: 'coin', disabled: cur.cash < (sq.price as number) }));
-        kids.push(this.plank(t('hud.auction'), () => this.act({ t: 'decline' }), { variant: 'iron', icon: 'gavel' }));
+        if (!afford) kids.push(h('div', { class: 'dock-note bad' }, t('hud.cantAfford', { place: sqName(ph.square), amt: money(price) })));
+        kids.push(this.plank(t('hud.buy', { amt: money(price) }), () => this.act({ t: 'buy' }), { seal: true, big: true, icon: 'coin', disabled: !afford }));
+        kids.push(this.plank(t('hud.auction'), () => this.act({ t: 'auction' }), { variant: 'iron', icon: 'gavel' }));
+        kids.push(this.plank(t('hud.skipBuy'), () => this.act({ t: 'decline' }), { variant: 'iron', icon: 'close' }));
         break;
       }
       case 'auction': {
@@ -457,11 +528,29 @@ export class Hud {
     return h('div', { class: 'stack' }, h('h2', {}, sqName(i)), sq.group ? h('div', { class: 'pcard-band', style: `background:${GROUP_COLORS[sq.group]}` }, '') : null, ...rows, owner ? h('p', {}, owner) : null, this.quickOffer(s, i));
   }
 
-  /** ปุ่มอัพเกรด (สร้างบ้าน) ช่องที่ยืนอยู่ ถ้าเป็นของเราและสร้างได้ */
+  /** ปุ่มอัพเกรด: ช่องที่เพิ่งเดินลง (ต้นตาไม่มี) หรือถ้าลงจุดเริ่มต้นพอดีเลือกอัพเกรดช่องไหนก็ได้ผ่านหน้าทรัพย์สิน */
   private upgradeBtn(s: GameState, cur: GameState['players'][number]): HTMLElement | null {
+    if (!s.moved) return null;
     const i = cur.pos;
-    if (s.props[i]!.owner !== cur.id || buildBlocker(s, cur.id, i) !== null) return null;
-    return this.plank(t('hud.upgrade', { amt: money(square(i).houseCost as number) }), () => this.act({ t: 'build', square: i }), { variant: 'shield', icon: 'coin' });
+    if (s.props[i]!.owner === cur.id && buildBlocker(s, cur.id, i) === null) {
+      return this.plank(t('hud.upgrade', { amt: money(square(i).houseCost as number) }), () => this.act({ t: 'build', square: i }), { variant: 'shield', icon: 'coin' });
+    }
+    const anywhere = i === 0 && s.props.some((pr, k) => pr.owner === cur.id && buildBlocker(s, cur.id, k) === null);
+    return anywhere ? this.plank(t('hud.upgradeAny'), () => this.open({ t: 'props', who: cur.id }), { variant: 'shield', icon: 'coin' }) : null;
+  }
+
+  /** ทอยอัตโนมัติ (ผู้เล่นเปิดไว้): รอแอนิเมชันจบ + หน่วงสั้น ๆ แล้วทอยครั้งเดียวต่อรอบทอย */
+  private scheduleAutoRoll(s: GameState): void {
+    const key = `${s.turn}:${s.doubles}`;
+    if (this.autoKey === key) return;
+    this.autoKey = key;
+    clearTimeout(this.autoTimer);
+    this.autoTimer = window.setTimeout(() => {
+      const cur = this.state;
+      if (!this.autoRoll || !cur || cur.phase.t !== 'roll' || cur.trade || `${cur.turn}:${cur.doubles}` !== key) return;
+      if (this.panel.t !== 'none') return;
+      this.act({ t: 'roll' });
+    }, 900);
   }
 
   /** แถวปุ่มเสนอซื้อช่อง i จากเจ้าของ (ราคา = ราคาฐาน × 1 / 1.5 / 2) ผ่านระบบเทรดเดิม. null = เสนอไม่ได้ตอนนี้ */
@@ -515,7 +604,7 @@ export class Hud {
           else if (!canBuild) hint = 'props.why.phase';
           else if (why && why !== 'color') hint = `props.why.${why}`;
           acts.push(this.btn(t('props.build'), () => this.act({ t: 'build', square: i }), 'small', !canBuild || buildBlocker(s, me, i) !== null));
-          acts.push(this.btn(t('props.sell'), () => this.act({ t: 'sellHouse', square: i }), 'small', !canCash || pr.houses === 0));
+          acts.push(this.btn(t('props.sell', { amt: money((sq.houseCost as number) / 2) }), () => this.act({ t: 'sellHouse', square: i }), 'small', !canCash || pr.houses === 0));
         }
         acts.push(pr.mortgaged ? this.btn(t('props.unmortgage', { amt: money(unmortgageCost(i)) }), () => this.act({ t: 'unmortgage', square: i }), 'small', !canBuild || p.cash < unmortgageCost(i)) : this.btn(t('props.mortgage', { amt: money(sq.mortgage as number) }), () => this.act({ t: 'mortgage', square: i }), 'small', !canCash || groupSquares(sq.group!).some((g) => s.props[g]!.houses > 0)));
       }

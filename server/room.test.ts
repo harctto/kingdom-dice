@@ -257,6 +257,33 @@ describe('Game in a room', () => {
     assert.ok(g.seats.some((x) => x.bot && x.afk >= AFK_STRIKES_MAX), 'a seat that kept timing out became a bot');
   });
 
+  it('the turn timer is 30 seconds', () => {
+    assert.equal(TURN_SEC, 30);
+  });
+
+  it('the room message carries the elapsed game time while playing', () => {
+    const f = started();
+    f.c.advance(5);
+    f.room.disconnect(f.seats[1]!, f.conns[1]!.conn); // ทำให้ห้อง broadcast
+    const el = f.conns[0]!.lastRoom().elapsedMs;
+    assert.ok(el !== undefined && el >= 5000 && el < 6000, `elapsedMs=${el}`);
+  });
+
+  it('when only bots are left alive the game is decided at once and reported', () => {
+    let reported: { playerId: number; rank: number }[] | null = null;
+    const f = fullRoom({ rng: seededRng(9), onResult: (r) => void (reported = r) });
+    f.seats.forEach((s) => f.room.setReady(s, true));
+    f.room.hostAction(f.seats[0]!, 'start');
+    for (const s of f.seats.slice(1)) f.room.leave(s); // ที่นั่งอื่นให้บอทเล่นแทน
+    assert.equal(f.room.state, 'playing');
+    assert.equal(f.room.act(f.seats[0]!, { t: 'forfeit' }), null); // คนสุดท้ายล้มละลาย
+    assert.equal(f.room.state, 'playing', 'not decided inside the action');
+    f.room.tick(f.c.now());
+    assert.equal(f.room.state, 'ended');
+    assert.equal(reported!.length, 4);
+    assert.equal(reported!.find((r) => r.playerId === f.seats[0]!.id)!.rank, 4, 'the bankrupt human is last');
+  });
+
   it('resume mid-game sends the full state with no events', () => {
     const f = started();
     const old = f.conns[2]!;

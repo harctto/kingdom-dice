@@ -2,6 +2,10 @@ import type { Group, Square } from './types.ts';
 
 // บอร์ดคลาสสิก 40 ช่อง. ชื่อ/ราคา/ค่าเช่าแก้ได้ที่ไฟล์นี้ไฟล์เดียว (rules ไม่ผูกกับชื่อ)
 
+/** ค่าเช่าถนนทุกช่องคูณเลขนี้ (ปรับให้เกมจบเร็วขึ้นกว่ากติกาคลาสสิก); ปัดเป็นจำนวนเต็ม ถ้า ≥ 20 ปัดทีละ 5 */
+export const RENT_BOOST = 1.5;
+const boost = (r: number): number => (r * RENT_BOOST < 20 ? Math.round(r * RENT_BOOST) : Math.round((r * RENT_BOOST) / 5) * 5);
+
 const prop = (name: string, group: Group, price: number, houseCost: number, rent: readonly number[]): Square => ({
   name,
   kind: 'property',
@@ -9,7 +13,7 @@ const prop = (name: string, group: Group, price: number, houseCost: number, rent
   price,
   mortgage: price / 2,
   houseCost,
-  rent,
+  rent: rent.map(boost),
 });
 const rail = (name: string): Square => ({ name, kind: 'railroad', group: 'railroad', price: 200, mortgage: 100 });
 const util = (name: string): Square => ({ name, kind: 'utility', group: 'utility', price: 150, mortgage: 75 });

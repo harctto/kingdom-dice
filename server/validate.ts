@@ -29,6 +29,7 @@ function parseAction(a: unknown): GameActionMsg | null {
     case 'useJailCard':
     case 'buy':
     case 'decline':
+    case 'auction':
     case 'pass':
     case 'payDebt':
     case 'payRent':

@@ -26,6 +26,8 @@ export const MAX_JAIL_TURNS = 3;
 export const HOUSE_SUPPLY = 32;
 export const HOTEL_SUPPLY = 12;
 export const UNMORTGAGE_RATE = 1.1;
+/** ช่องจุดเริ่มต้น: เดินลงพอดี = อัพเกรดทรัพย์สินช่องไหนก็ได้ที่เป็นของตัวเอง */
+const GO_POS = 0;
 
 class Invalid extends Error {}
 const fail = (msg: string): never => {
@@ -74,6 +76,7 @@ export function createGame(playerIds: number[], rng: Rng): GameState {
     doubles: 0,
     rollAgain: false,
     upgradeUsed: false,
+    moved: false,
     chance: shuffle(
       CHANCE.map((c) => c.id),
       rng,
@@ -213,7 +216,7 @@ function run(s: GameState, a: Action, rng: Rng, ev: GameEvent[]): void {
       p.cash -= JAIL_FINE;
       leaveJail(s, ev, p, 'fine');
       ev.push({ t: 'pay', from: p.id, to: null, amount: JAIL_FINE, reason: 'fine' });
-      return;
+      return roll(s, ev, rng); // จ่ายแล้วทอยให้เลย
     }
 
     case 'useJailCard': {
@@ -225,7 +228,7 @@ function run(s: GameState, a: Action, rng: Rng, ev: GameEvent[]): void {
       if (!deck) return fail('You have no Get Out of Jail Free card');
       returnJailCard(s, deck);
       leaveJail(s, ev, p, 'card');
-      return;
+      return roll(s, ev, rng); // ใช้บัตรแล้วทอยให้เลย
     }
 
     case 'buy': {
@@ -242,6 +245,13 @@ function run(s: GameState, a: Action, rng: Rng, ev: GameEvent[]): void {
     }
 
     case 'decline': {
+      // ไม่ซื้อ = ช่องยังว่างอยู่ ไม่เปิดประมูล
+      needTurn(s, a.by);
+      needPhase(s, 'buy');
+      return afterLanding(s, ev);
+    }
+
+    case 'auction': {
       needTurn(s, a.by);
       needPhase(s, 'buy');
       const ph = s.phase as Extract<Phase, { t: 'buy' }>;
@@ -348,6 +358,7 @@ function nextTurn(s: GameState, ev: GameEvent[]): void {
   s.doubles = 0;
   s.rollAgain = false;
   s.upgradeUsed = false;
+  s.moved = false;
   s.lastRoll = null;
   s.turn++;
   ev.push({ t: 'turn', player: s.current });
@@ -436,6 +447,7 @@ function moveTo(s: GameState, ev: GameEvent[], p: PlayerState, to: number, colle
   const from = p.pos;
   p.pos = to;
   s.upgradeUsed = false;
+  s.moved = true;
   ev.push({ t: 'move', player: p.id, from, to });
   if (collectGo && to < from) {
     p.cash += GO_SALARY;
@@ -706,31 +718,40 @@ function ownGroup(s: GameState, id: number, i: number): number[] {
   return groupSquares(square(i).group as NonNullable<ReturnType<typeof square>['group']>).filter((g) => prop(s, g).owner === id);
 }
 
-export type BuildBlocker = 'color' | 'set' | 'once' | 'mortgaged' | 'hotel' | 'even' | 'cash' | 'supply';
+export type BuildBlocker = 'color' | 'set' | 'land' | 'once' | 'mortgaged' | 'hotel' | 'even' | 'cash' | 'supply';
 const BUILD_MSG: Record<BuildBlocker, string> = {
   color: 'You can only build on colored properties',
+  land: 'Land on a property first: you cannot upgrade at the start of your turn',
   once: 'You can upgrade a landed-on square only once per visit',
-  set: 'You need the whole color group, or be standing on the property, to build',
-  mortgaged: 'Unmortgage the group first',
+  set: 'You need the whole color group, or to land on this property (or on Start), to build',
+  mortgaged: 'Unmortgage this property first',
   hotel: 'Already has a hotel',
   even: 'Build evenly across the group',
   cash: 'Not enough cash',
   supply: 'No houses left in the bank',
 };
 
-/** เหตุผลที่ id สร้างบ้านบนช่อง i ไม่ได้ (null = ได้). ครบสี หรือยืนอยู่บนช่องนั้นก็สร้างได้ */
+/**
+ * เหตุผลที่ id สร้างบ้านบนช่อง i ไม่ได้ (null = ได้).
+ * ครบสี: สร้างได้ตามปกติ (เสมอกันทั้งกลุ่ม). ไม่ครบสี: ต้อง "เดินลงช่องนั้นในตานี้" (ต้นตายืนอยู่เฉย ๆ ไม่นับ)
+ * หรือเดินลงจุดเริ่มต้นพอดี (อัพเกรดช่องไหนที่เป็นของตัวเองก็ได้) และอัพเกรดได้ครั้งเดียวต่อการลงช่อง
+ */
 export function buildBlocker(s: GameState, id: number, i: number): BuildBlocker | null {
   const sq = square(i);
   const pr = prop(s, i);
   if (sq.kind !== 'property') return 'color';
   if (pr.owner !== id) return 'set';
-  if (!ownsGroup(s, id, i) && P(s, id).pos !== i) return 'set';
-  if (!ownsGroup(s, id, i) && s.upgradeUsed) return 'once';
-  const mine = ownGroup(s, id, i);
-  if (mine.some((g) => prop(s, g).mortgaged)) return 'mortgaged';
+  const me = P(s, id);
+  const full = ownsGroup(s, id, i);
+  if (!full) {
+    if (!s.moved) return me.pos === i ? 'land' : 'set';
+    if (me.pos !== i && me.pos !== GO_POS) return 'set';
+    if (s.upgradeUsed) return 'once';
+    if (pr.mortgaged) return 'mortgaged';
+  } else if (ownGroup(s, id, i).some((g) => prop(s, g).mortgaged)) return 'mortgaged';
   if (pr.houses >= 5) return 'hotel';
-  if (pr.houses > Math.min(...mine.map((g) => prop(s, g).houses))) return 'even';
-  if (P(s, id).cash < (sq.houseCost as number)) return 'cash';
+  if (full && pr.houses > Math.min(...ownGroup(s, id, i).map((g) => prop(s, g).houses))) return 'even';
+  if (me.cash < (sq.houseCost as number)) return 'cash';
   if (pr.houses === 4 ? s.hotelSupply < 1 : s.houseSupply < 1) return 'supply';
   return null;
 }
@@ -776,7 +797,7 @@ function sellHouse(s: GameState, ev: GameEvent[], p: PlayerState, i: number): vo
   }
   pr.houses--;
   p.cash += (sq.houseCost as number) / 2;
-  ev.push({ t: 'sellHouse', player: p.id, square: i, level: pr.houses });
+  ev.push({ t: 'sellHouse', player: p.id, square: i, level: pr.houses, amount: (sq.houseCost as number) / 2 });
 }
 
 function mortgage(s: GameState, ev: GameEvent[], p: PlayerState, i: number): void {
@@ -785,7 +806,7 @@ function mortgage(s: GameState, ev: GameEvent[], p: PlayerState, i: number): voi
   if (groupHouses(s, i).some((h) => h > 0)) fail('Sell every building in the group first');
   pr.mortgaged = true;
   p.cash += square(i).mortgage as number;
-  ev.push({ t: 'mortgage', player: p.id, square: i });
+  ev.push({ t: 'mortgage', player: p.id, square: i, amount: square(i).mortgage as number });
 }
 
 export const unmortgageCost = (i: number): number => Math.ceil((square(i).mortgage as number) * UNMORTGAGE_RATE);
@@ -797,7 +818,7 @@ function unmortgage(s: GameState, ev: GameEvent[], p: PlayerState, i: number): v
   if (p.cash < cost) fail('Not enough cash');
   p.cash -= cost;
   pr.mortgaged = false;
-  ev.push({ t: 'unmortgage', player: p.id, square: i });
+  ev.push({ t: 'unmortgage', player: p.id, square: i, amount: cost });
 }
 
 // ---------- trade ----------

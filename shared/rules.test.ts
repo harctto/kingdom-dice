@@ -218,22 +218,22 @@ describe('rent', () => {
     const s = setup();
     own(s, 1, 3);
     const r = roll(s, 1, 2).state;
-    assert.equal(player(r, 0).cash, 1496);
-    assert.equal(player(r, 1).cash, 1504);
+    assert.equal(player(r, 0).cash, 1494);
+    assert.equal(player(r, 1).cash, 1506);
     assert.deepEqual(r.phase, { t: 'end' });
   });
   it('doubles rent on a full unimproved color group', () => {
     const s = setup();
     own(s, 1, 1, 3);
-    assert.equal(rentFor(s, 3, 0), 8);
+    assert.equal(rentFor(s, 3, 0), 12);
   });
   it('uses the house table', () => {
     const s = setup();
     own(s, 1, 1, 3);
     s.props[3]!.houses = 2;
-    assert.equal(rentFor(s, 3, 0), 60);
+    assert.equal(rentFor(s, 3, 0), 90);
     s.props[3]!.houses = 5;
-    assert.equal(rentFor(s, 3, 0), 450);
+    assert.equal(rentFor(s, 3, 0), 675);
   });
   it('railroad rent depends on how many are owned', () => {
     const s = setup();
@@ -276,11 +276,11 @@ describe('landing on a property owned by someone else', () => {
   };
   it('waits for payRent instead of charging at once', () => {
     const s = landed();
-    assert.deepEqual(s.phase, { t: 'rent', square: 3, owner: 1, amount: 4 });
+    assert.deepEqual(s.phase, { t: 'rent', square: 3, owner: 1, amount: 6 });
     assert.equal(player(s, 0).cash, 1500);
     reject(s, { t: 'endTurn', by: 0 }, /Not allowed/);
     const r = act(s, { t: 'payRent', by: 0 }).state;
-    assert.equal(player(r, 0).cash, 1496);
+    assert.equal(player(r, 0).cash, 1494);
     assert.deepEqual(r.phase, { t: 'end' });
   });
   it('an accepted offer buys the square and skips the rent', () => {
@@ -321,6 +321,7 @@ describe('upgrades and buyout price', () => {
     own(s, 0, 3);
     at(s, 0, 3);
     s.phase = { t: 'end' };
+    s.moved = true;
     assert.equal(buildBlocker(s, 0, 3), null);
     const r = act(s, { t: 'build', by: 0, square: 3 }).state;
     assert.equal(r.props[3]!.houses, 1);
@@ -329,6 +330,36 @@ describe('upgrades and buyout price', () => {
     reject(r, { t: 'build', by: 0, square: 3 }, /only once/);
     at(s, 0, 5);
     assert.equal(buildBlocker(s, 0, 3), 'set');
+  });
+  it('standing still at the start of the turn cannot upgrade a partial set', () => {
+    const s = setup();
+    own(s, 0, 3);
+    at(s, 0, 3);
+    assert.equal(s.moved, false);
+    assert.equal(buildBlocker(s, 0, 3), 'land');
+    reject(s, { t: 'build', by: 0, square: 3 }, /Land on a property first/);
+  });
+  it('landing exactly on Start lets you upgrade any owned street once', () => {
+    const s = setup();
+    own(s, 0, 6, 16); // สองช่องคนละชุด ไม่ครบสีทั้งคู่
+    at(s, 0, 36);
+    const r = roll(s, 1, 3).state; // 36 + 4 = 40 → ช่อง 0
+    assert.equal(player(r, 0).pos, 0);
+    assert.equal(buildBlocker(r, 0, 6), null);
+    assert.equal(buildBlocker(r, 0, 16), null);
+    const b = act(r, { t: 'build', by: 0, square: 16 }).state;
+    assert.equal(b.props[16]!.houses, 1);
+    assert.equal(buildBlocker(b, 0, 6), 'once');
+  });
+  it('a partial set does not need to be built evenly when upgrading a landed square', () => {
+    const s = setup();
+    own(s, 0, 6, 8); // ชมพูอ่อน 3 ช่อง ถือ 2
+    s.props[6]!.houses = 1;
+    at(s, 0, 8);
+    s.moved = true;
+    assert.equal(buildBlocker(s, 0, 8), null);
+    at(s, 0, 6);
+    assert.equal(buildBlocker(s, 0, 6), null); // 1 บ้าน > 0 ที่อีกช่อง: เดิมติด 'even'
   });
   it('buyout price = price + buildings, doubled for a full colour group', () => {
     const s = setup();
@@ -350,17 +381,19 @@ describe('jail', () => {
     return s;
   };
   it('pay the fine then roll normally', () => {
-    const r = act(jailed(), { t: 'payJail', by: 0 }).state;
+    const r = act(jailed(), { t: 'payJail', by: 0 }, 1, 2).state; // จ่ายแล้วทอยให้อัตโนมัติ
     assert.equal(player(r, 0).cash, 1500 - JAIL_FINE);
     assert.equal(player(r, 0).inJail, false);
-    assert.deepEqual(r.phase, { t: 'roll' });
+    assert.equal(player(r, 0).pos, 13);
+    assert.deepEqual(r.phase, { t: 'buy', square: 13 });
   });
   it('use a Get Out of Jail Free card and return it to the deck', () => {
     const s = jailed();
     s.chance = s.chance.filter((x) => x !== cardId('chance', 'jailCard'));
     player(s, 0).jailCards = ['chance'];
-    const r = act(s, { t: 'useJailCard', by: 0 }).state;
+    const r = act(s, { t: 'useJailCard', by: 0 }, 1, 2).state;
     assert.equal(player(r, 0).inJail, false);
+    assert.equal(player(r, 0).pos, 13);
     assert.equal(r.chance.at(-1), cardId('chance', 'jailCard'));
     reject(jailed(), { t: 'useJailCard', by: 0 }, /no Get Out/);
   });
@@ -406,7 +439,7 @@ describe('jail', () => {
     own(s, 1, 3);
     s.current = 1;
     at(s, 0, 3);
-    assert.equal(rentFor(s, 3, 0), 4);
+    assert.equal(rentFor(s, 3, 0), 6);
   });
 });
 
@@ -540,10 +573,18 @@ describe('community chest birthday', () => {
 // ---------- auction ----------
 describe('auction', () => {
   const toAuction = () => {
-    let s = roll(setup(), 1, 2).state; // Baltic
-    s = act(s, { t: 'decline', by: 0 }).state;
-    return s;
+    const s = roll(setup(), 1, 2).state; // Baltic
+    return act(s, { t: 'auction', by: 0 }).state;
   };
+  it('declining to buy leaves the square unowned and does not start an auction', () => {
+    let s = roll(setup(), 1, 2).state;
+    s = act(s, { t: 'decline', by: 0 }).state;
+    assert.equal(s.props[3]!.owner, null);
+    assert.deepEqual(s.phase, { t: 'end' });
+    let d = roll(setup(), 3, 3).state;
+    d = act(d, { t: 'decline', by: 0 }).state;
+    assert.deepEqual(d.phase, { t: 'roll' });
+  });
   it('starts with the player after the decliner and sells to the highest bidder', () => {
     let s = toAuction();
     assert.equal(s.phase.t, 'auction');
@@ -581,7 +622,7 @@ describe('auction', () => {
   });
   it('after the auction a doubles roll continues the turn', () => {
     let s = roll(setup(), 3, 3).state;
-    s = act(s, { t: 'decline', by: 0 }).state;
+    s = act(s, { t: 'auction', by: 0 }).state;
     for (const id of [1, 2, 0]) s = act(s, { t: 'pass', by: id }).state;
     assert.deepEqual(s.phase, { t: 'roll' });
     assert.equal(s.current, 0);
@@ -717,13 +758,13 @@ describe('debt and bankruptcy', () => {
     own(s, 0, 1);
     cash(s, 0, 3);
     s = roll(s, 1, 2).state;
-    assert.deepEqual(s.phase, { t: 'debt', creditor: 1, amount: 4, resume: { t: 'after' } });
+    assert.deepEqual(s.phase, { t: 'debt', creditor: 1, amount: 6, resume: { t: 'after' } });
     reject(s, { t: 'payDebt', by: 0 }, /Still not enough/);
     reject(s, { t: 'endTurn', by: 0 }, /Not allowed/);
     s = act(s, { t: 'mortgage', by: 0, square: 1 }).state;
     s = act(s, { t: 'payDebt', by: 0 }).state;
-    assert.equal(player(s, 0).cash, 29);
-    assert.equal(player(s, 1).cash, 1504);
+    assert.equal(player(s, 0).cash, 27);
+    assert.equal(player(s, 1).cash, 1506);
     assert.deepEqual(s.phase, { t: 'end' });
   });
   it('bankrupt to a player hands over everything, buildings sold first', () => {

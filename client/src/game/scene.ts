@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { SQUARES } from '../../../shared/board.ts';
-import type { GameState } from '../../../shared/types.ts';
+import { SQUARES, groupSquares } from '../../../shared/board.ts';
+import type { Group, GameState } from '../../../shared/types.ts';
 import { animationClips, characterModel, fit, hexModel, shadowed } from './assets.ts';
 import { HALF, SC, SIDE_D, TILE_H, seatStyle, tilePlace } from './layout.ts';
 import { buildDecor, grassMaterial } from './decor.ts';
@@ -58,6 +59,58 @@ function ownerTexture(css: string): THREE.CanvasTexture {
   return t;
 }
 
+/** กรอบทองเรืองแสงรอบช่องที่เจ้าของครบสีแล้ว (ค่าเช่า ×2) */
+let monoTex: THREE.CanvasTexture | null = null;
+function monoTexture(): THREE.CanvasTexture {
+  if (monoTex) return monoTex;
+  const c = document.createElement('canvas');
+  c.width = 160;
+  c.height = 256;
+  const x = c.getContext('2d')!;
+  x.shadowColor = '#ffd75a';
+  x.shadowBlur = 30;
+  x.strokeStyle = '#ffe9a2';
+  x.lineWidth = 20;
+  x.strokeRect(10, 10, 140, 236);
+  x.shadowBlur = 0;
+  x.strokeStyle = '#fff8dc';
+  x.lineWidth = 3;
+  x.strokeRect(10, 10, 140, 236);
+  monoTex = new THREE.CanvasTexture(c);
+  monoTex.colorSpace = THREE.SRGBColorSpace;
+  return monoTex;
+}
+
+/** ป้าย ×2 เหรียญทองลอยเหนือช่อง */
+let badgeTex: THREE.CanvasTexture | null = null;
+function badgeTexture(): THREE.CanvasTexture {
+  if (badgeTex) return badgeTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const x = c.getContext('2d')!;
+  const g = x.createRadialGradient(64, 56, 8, 64, 64, 60);
+  g.addColorStop(0, '#fff3b0');
+  g.addColorStop(1, '#d9962b');
+  x.fillStyle = g;
+  x.beginPath();
+  x.arc(64, 64, 58, 0, Math.PI * 2);
+  x.fill();
+  x.lineWidth = 7;
+  x.strokeStyle = '#7a4a10';
+  x.stroke();
+  x.font = '900 60px Georgia, serif';
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  x.lineWidth = 8;
+  x.strokeStyle = '#fff6c8';
+  x.strokeText('×2', 64, 68);
+  x.fillStyle = '#5a2e06';
+  x.fillText('×2', 64, 68);
+  badgeTex = new THREE.CanvasTexture(c);
+  badgeTex.colorSpace = THREE.SRGBColorSpace;
+  return badgeTex;
+}
+
 const ease = (k: number) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
 
 /** ฉาก 3D ทั้งหมด: บอร์ด, ฉากหลังยุคกลาง, ตัวหมาก, เต๋า, บ้าน/ธง */
@@ -70,6 +123,8 @@ export class GameScene {
   onTileHover: (square: number | null, x: number, y: number) => void = () => {};
   onStep: () => void = () => {};
   onJump: () => void = () => {};
+  /** ชุดสีใครบางคนครบ (ค่าเช่า ×2) เมื่อ sync แบบมีแอนิเมชัน */
+  onMonopoly: (group: Group, owner: number) => void = () => {};
 
   private tilePlanes: THREE.Mesh[] = [];
   private tileGroups: THREE.Group[] = [];
@@ -87,6 +142,12 @@ export class GameScene {
   private userMoved = false;
   private following: { piece: Piece; offset: THREE.Vector3 } | null = null;
   private marker: THREE.Group | null = null;
+  private meId = -1;
+  private turnMark: THREE.Group | null = null;
+  private monos = new Map<number, { frame: THREE.Mesh; badge: THREE.Sprite }>();
+  private monoOwners = new Map<Group, number>();
+  private focused: number | null = null;
+  private preFocus: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
   private preZoom: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
   private ro: ResizeObserver;
 
@@ -140,6 +201,7 @@ export class GameScene {
 
   // ---------- setup ----------
   async init(playerIds: number[], me: number): Promise<void> {
+    this.meId = me;
     this.clips = await animationClips();
     // รอฟอนต์ที่ฝังมาโหลดก่อนวาดป้ายบนกระดาน (ไม่งั้น canvas จะใช้ฟอนต์สำรอง)
     await Promise.all([
@@ -314,37 +376,49 @@ export class GameScene {
   private clouds: THREE.Object3D[] = [];
 
   private buildDice(): void {
-    const pip = (n: number): THREE.MeshStandardMaterial => {
+    // หน้าลูกเต๋า: งาช้างไล่เฉด + จุดแบบเว้าลึก (ไล่สีเข้มที่ขอบ สว่างที่กลาง) ไม่มีเส้นกรอบ เพราะมุมโค้งมนอยู่ที่ geometry
+    const face = (n: number): THREE.MeshPhysicalMaterial => {
+      const S = 256;
       const c = document.createElement('canvas');
-      c.width = c.height = 128;
+      c.width = c.height = S;
       const x = c.getContext('2d')!;
-      x.fillStyle = '#f4ead2';
-      x.fillRect(0, 0, 128, 128);
-      x.strokeStyle = '#8a7a5a';
-      x.lineWidth = 6;
-      x.strokeRect(3, 3, 122, 122);
-      x.fillStyle = '#2b1d10';
+      const bg = x.createRadialGradient(S * 0.42, S * 0.38, S * 0.1, S / 2, S / 2, S * 0.78);
+      bg.addColorStop(0, '#fff8e6');
+      bg.addColorStop(1, '#ead9b0');
+      x.fillStyle = bg;
+      x.fillRect(0, 0, S, S);
+      const a = 0.25 * S;
+      const m = S / 2;
+      const b = 0.75 * S;
       const spots: Record<number, [number, number][]> = {
-        1: [[64, 64]],
-        2: [[34, 34], [94, 94]],
-        3: [[34, 34], [64, 64], [94, 94]],
-        4: [[34, 34], [94, 34], [34, 94], [94, 94]],
-        5: [[34, 34], [94, 34], [64, 64], [34, 94], [94, 94]],
-        6: [[34, 30], [94, 30], [34, 64], [94, 64], [34, 98], [94, 98]],
+        1: [[m, m]],
+        2: [[a, a], [b, b]],
+        3: [[a, a], [m, m], [b, b]],
+        4: [[a, a], [b, a], [a, b], [b, b]],
+        5: [[a, a], [b, a], [m, m], [a, b], [b, b]],
+        6: [[a, 0.22 * S], [b, 0.22 * S], [a, m], [b, m], [a, 0.78 * S], [b, 0.78 * S]],
       };
       for (const [px, py] of spots[n]!) {
+        const r = n === 1 ? 0.15 * S : 0.095 * S;
+        const red = n === 1;
+        const g = x.createRadialGradient(px - r * 0.3, py - r * 0.3, r * 0.1, px, py, r);
+        g.addColorStop(0, red ? '#e0483a' : '#5a4630');
+        g.addColorStop(1, red ? '#8c1810' : '#1d130a');
+        x.fillStyle = g;
         x.beginPath();
-        x.arc(px, py, 10, 0, Math.PI * 2);
+        x.arc(px, py, r, 0, Math.PI * 2);
         x.fill();
       }
       const t = new THREE.CanvasTexture(c);
       t.colorSpace = THREE.SRGBColorSpace;
-      return new THREE.MeshStandardMaterial({ map: t, roughness: 0.5 });
+      t.anisotropy = 4;
+      return new THREE.MeshPhysicalMaterial({ map: t, roughness: 0.32, clearcoat: 0.8, clearcoatRoughness: 0.25 });
     };
     // +x,-x,+y,-y,+z,-z : ด้านตรงข้ามรวมกันได้ 7
-    const mats = [3, 4, 1, 6, 2, 5].map(pip);
+    const mats = [3, 4, 1, 6, 2, 5].map(face);
+    const size = 0.72 * SC;
     for (let k = 0; k < 2; k++) {
-      const d = new THREE.Mesh(new THREE.BoxGeometry(0.7 * SC, 0.7 * SC, 0.7 * SC), mats);
+      const d = new THREE.Mesh(new RoundedBoxGeometry(size, size, size, 5, size * 0.2), mats);
       d.castShadow = true;
       d.position.set((k === 0 ? -0.8 : 0.8) * SC, 0.12 + 0.35 * SC, 0.2 * SC);
       d.visible = false;
@@ -609,6 +683,8 @@ export class GameScene {
       }),
     );
 
+    this.syncMonopolies(state, animate);
+
     if (movePieces) {
       state.players.forEach((pl) => {
         const piece = this.pieces.get(pl.id);
@@ -620,6 +696,46 @@ export class GameScene {
         this.play(piece, pl.inJail ? 'Sit_Floor_Idle' : 'Idle_A');
       });
     }
+  }
+
+  /** กรอบทอง + ป้าย ×2 บนทุกช่องของชุดสีที่เจ้าของครบ; ประกาศเมื่อมีชุดใหม่ครบ */
+  private syncMonopolies(state: GameState, announce: boolean): void {
+    const now = new Map<Group, number>();
+    const groups = new Set(SQUARES.flatMap((q) => (q.kind === 'property' && q.group ? [q.group] : [])));
+    for (const g of groups) {
+      const sqs = groupSquares(g);
+      const owner = state.props[sqs[0]!]!.owner;
+      if (owner !== null && sqs.every((i) => state.props[i]!.owner === owner)) now.set(g, owner);
+    }
+    const wanted = new Set<number>();
+    for (const g of now.keys()) for (const i of groupSquares(g)) wanted.add(i);
+    for (const [i, m] of this.monos) {
+      if (wanted.has(i)) continue;
+      m.frame.parent?.remove(m.frame);
+      m.badge.parent?.remove(m.badge);
+      this.monos.delete(i);
+    }
+    for (const i of wanted) {
+      if (this.monos.has(i)) continue;
+      const tile = this.tileGroups[i]!;
+      const p = tilePlace(i);
+      const frame = new THREE.Mesh(
+        new THREE.PlaneGeometry(p.w - 0.04, p.d - 0.04),
+        new THREE.MeshBasicMaterial({ map: monoTexture(), transparent: true, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending }),
+      );
+      frame.rotation.x = -Math.PI / 2;
+      frame.position.y = TILE_H + 0.02;
+      frame.renderOrder = 3;
+      tile.add(frame);
+      const badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: badgeTexture(), transparent: true, depthTest: false, toneMapped: false }));
+      badge.scale.setScalar(1.05 * SC);
+      badge.position.set(0, TILE_H + 1.7 * SC, 0);
+      badge.renderOrder = 11;
+      tile.add(badge);
+      this.monos.set(i, { frame, badge });
+    }
+    if (announce) for (const [g, owner] of now) if (this.monoOwners.get(g) !== owner) this.onMonopoly(g, owner);
+    this.monoOwners = now;
   }
 
   pieceSquare(id: number): number {
@@ -767,6 +883,54 @@ export class GameScene {
     this.controls.enabled = true;
   }
 
+  /** วงกลมเรืองแสงสีผู้เล่นที่พื้นใต้ตัวละครของคนที่ถึงตา (null = ไม่มี) */
+  setTurn(id: number | null): void {
+    const piece = id === null ? undefined : this.pieces.get(id);
+    if (this.turnMark && this.turnMark.userData.id === id && this.turnMark.parent === piece?.root) return;
+    this.turnMark?.parent?.remove(this.turnMark);
+    this.turnMark = null;
+    if (!piece || id === null || !piece.root.visible) return;
+    const color = new THREE.Color(seatStyle(id).css);
+    const g = new THREE.Group();
+    // วงกลมทึบชัด ๆ สีผู้เล่น + พื้นในโปร่งบาง (ไม่มีขอบ ไม่ฟุ้ง)
+    const flat = (geo: THREE.BufferGeometry, col: THREE.ColorRepresentation, opacity: number, y: number) => {
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, transparent: opacity < 1, opacity, depthWrite: false, toneMapped: false }));
+      m.rotation.x = -Math.PI / 2;
+      m.position.y = y;
+      m.renderOrder = 4;
+      return m;
+    };
+    const ring = flat(new THREE.RingGeometry(0.5 * SC, 0.68 * SC, 64), color, 1, 0.08);
+    const fill = flat(new THREE.CircleGeometry(0.5 * SC, 64), color, 0.25, 0.075);
+    g.add(fill, ring);
+    g.userData = { id };
+    piece.root.add(g);
+    this.turnMark = g;
+  }
+
+  /** ซูมกล้องเข้าหาช่องที่กำลังประมูล/เสนอซื้อ (null = ซูมออกกลับท่าเดิม). เรียกซ้ำด้วยช่องเดิมไม่ทำอะไร */
+  async focusSquare(sq: number | null): Promise<void> {
+    if (sq === this.focused) return;
+    const wasNull = this.focused === null;
+    this.focused = sq;
+    if (this.following) return; // กำลังตามตัวละคร: จะกลับท่ามาตรฐานเองตอนจบ
+    if (sq === null) {
+      const saved = this.preFocus;
+      this.preFocus = null;
+      const back = this.userMoved && saved ? saved : this.framePose();
+      await this.flyTo(back.pos, back.target, 750);
+      this.controls.enabled = true;
+      return;
+    }
+    if (wasNull) this.preFocus = this.preZoom ?? { pos: this.camera.position.clone(), target: this.controls.target.clone() };
+    this.preZoom = null;
+    const p = tilePlace(sq);
+    const target = new THREE.Vector3(p.x, 0.4, p.z);
+    const dir = this.camera.position.clone().sub(this.controls.target).normalize();
+    dir.y = Math.max(dir.y, 0.62);
+    await this.flyTo(target.clone().add(dir.normalize().multiplyScalar(10 * SC)), target, 800);
+  }
+
   // ---------- ลูกศรชี้ตัวละครของเรา ----------
   private addMarker(me: number): void {
     const piece = this.pieces.get(me);
@@ -840,6 +1004,14 @@ export class GameScene {
       cone.position.y = CHAR_HEIGHT + 0.75 + Math.sin(tt * 4) * 0.14;
       sprite.position.y = CHAR_HEIGHT + 1.55 + Math.sin(tt * 4) * 0.14;
       ring.scale.setScalar(SC * (1 + 0.15 * Math.sin(tt * 3)));
+    }
+    if (this.monos.size) {
+      const tt = now / 1000;
+      const pulse = 0.55 + 0.45 * Math.sin(tt * 3);
+      for (const m of this.monos.values()) {
+        (m.frame.material as THREE.MeshBasicMaterial).opacity = 0.6 + 0.4 * pulse;
+        m.badge.position.y = TILE_H + (1.7 + 0.14 * Math.sin(tt * 3)) * SC;
+      }
     }
     for (const c of this.clouds) {
       c.position.x += (c.userData.drift as number) * dt;

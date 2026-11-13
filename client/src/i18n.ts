@@ -79,6 +79,9 @@ export const cardText = (deck: 'chance' | 'chest', id: number): string => dict[c
 export function tr(msg: string): string {
   if (msg.startsWith('Need exactly')) return t('err.Need exactly');
   if (msg.startsWith('Bots are disabled')) return t('err.Bots are disabled');
+  if (msg.startsWith('Land on a property first')) return t('props.why.land');
+  if (msg.startsWith('You need the whole color group')) return t('props.why.set');
+  if (msg.startsWith('You can upgrade a landed-on square only once')) return t('props.why.once');
   const k = `err.${msg}`;
   const v = dict[current].ui[k] ?? en.ui[k];
   return v ?? msg;

@@ -4,7 +4,7 @@ export const MIN_PLAYERS = 4;
 export const MAX_PLAYERS = 4; // เล่นได้เมื่อครบ 4 คนเท่านั้น
 export const DEFAULT_SEATS = 4;
 export const BOT_DELAY_MS = 900; // หน่วงบอทให้ client ทันเล่นแอนิเมชัน
-export const TURN_SEC = 60; // เวลาต่อหนึ่งการตัดสินใจ: หมดแล้วบอทเล่นแทนจนจบตา
+export const TURN_SEC = 30; // เวลาต่อหนึ่งการตัดสินใจ: หมดแล้วบอทเล่นแทนจนจบตา
 export const AFK_STRIKES_MAX = 3; // หมดเวลาติดกันครบนี้ (ไม่มี action เลยระหว่างนั้น) → บอทรับที่นั่งถาวร
 
 export const NAME_MAX = 14;

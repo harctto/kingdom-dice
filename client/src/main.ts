@@ -77,6 +77,7 @@ let resuming = false;
 let gv: GameView | null = null;
 let gvLoading = false;
 let pendingGames: { state: GameState; events: GameEvent[]; turnMs?: number }[] = [];
+let clockStart: number | null = null; // เวลาเครื่องนี้ตอนที่เกมเริ่ม (จาก elapsedMs ที่ server ส่งมากับ room)
 
 async function ensureGameView(first: GameState, firstTurnMs?: number): Promise<void> {
   if (gv || gvLoading) return;
@@ -89,6 +90,7 @@ async function ensureGameView(first: GameState, firstTurnMs?: number): Promise<v
     document.getElementById('app')?.classList.add('game-mode');
     mount(view.el);
     view.setRoom(room.players as PlayerInfo[], room.state, room.host);
+    view.setClock(clockStart);
     await view.start(first);
     platformReady();
     view.setTurnTimer(first, firstTurnMs);
@@ -108,6 +110,7 @@ function disposeGameView(): void {
   gv = null;
   gvLoading = false;
   pendingGames = [];
+  clockStart = null;
   document.getElementById('app')?.classList.remove('game-mode');
 }
 
@@ -185,12 +188,16 @@ net.onMessage = (msg) => {
       return;
     case 'room':
       room = msg;
+      if (msg.elapsedMs !== undefined) clockStart = Date.now() - msg.elapsedMs;
       if (msg.match) naka = true;
       if (msg.state === 'ended' && !endedSent) {
         endedSent = true;
         toPlatform({ type: 'ended' });
       }
-      if (gv) gv.setRoom(msg.players, msg.state, msg.host);
+      if (gv) {
+        gv.setRoom(msg.players, msg.state, msg.host);
+        gv.setClock(clockStart);
+      }
       return render();
     case 'game':
       if (gv) gv.onGame(msg.state, msg.events, msg.turnMs);

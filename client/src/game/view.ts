@@ -1,4 +1,4 @@
-import { square } from '../../../shared/board.ts';
+import { groupSquares, square } from '../../../shared/board.ts';
 import type { GameActionMsg, PlayerInfo, RoomState } from '../../../shared/protocol.ts';
 import { whoActs } from '../../../shared/rules.ts';
 import type { GameEvent, GameState } from '../../../shared/types.ts';
@@ -46,6 +46,14 @@ export class GameView {
     this.scene.onTileHover = (i, x, y) => this.hud.showTip(i, x, y);
     this.scene.onStep = () => sfx.step();
     this.scene.onJump = () => sfx.whoosh();
+    this.scene.onMonopoly = (g, owner) => {
+      const place = sqName(groupSquares(g)[0]!);
+      const text = t('banner.monopoly', { name: this.name(owner), place });
+      this.hud.showTurn(text, GROUP_COLORS[g] ?? '#ffd75a');
+      this.hud.log(text, 'good');
+      sfx.chime();
+      sfx.coins();
+    };
     window.addEventListener('keydown', this.onKey);
     this.offLang = onLang(() => this.scene.relabel());
   }
@@ -62,6 +70,11 @@ export class GameView {
     this.ready = true;
     this.hud.log(t('log.begins'), 'good');
     void this.pump();
+  }
+
+  /** นาฬิกาเวลาเกม: เวลา (ms ของเครื่องนี้) ที่เกมเริ่ม */
+  setClock(startMs: number | null): void {
+    this.hud.setClock(startMs);
   }
 
   setRoom(players: PlayerInfo[], state: RoomState, hostId: number): void {
@@ -108,10 +121,22 @@ export class GameView {
         this.shown = state;
         this.hud.update(state);
         for (const e of events) if (e.t === 'gameOver') this.hud.log(t('log.over'), 'good');
+        // วงแหวนที่ตัวละครของคนที่ถึงตา + ซูมไปช่องที่กำลังประมูล/เสนอซื้อ (ซูมออกเมื่อจบ)
+        this.scene.setTurn(state.phase.t === 'over' ? null : state.current);
+        if (!skip) await this.scene.focusSquare(this.focusTarget(state));
+        else void this.scene.focusSquare(this.focusTarget(state));
       }
     } finally {
       this.busy = false;
     }
+  }
+
+  /** ช่องที่กล้องควรซูมเข้าไปดู: ช่องที่กำลังประมูล หรือช่องแรกในข้อเสนอเทรดที่ค้างอยู่ */
+  private focusTarget(s: GameState): number | null {
+    if (s.phase.t === 'over') return null;
+    if (s.trade) return s.trade.get.props[0] ?? s.trade.give.props[0] ?? null;
+    if (s.phase.t === 'auction') return s.phase.square;
+    return null;
   }
 
   private placeColor(i: number): string {
@@ -210,15 +235,18 @@ export class GameView {
         break;
       case 'sellHouse':
         sfx.hammer();
-        log(t('log.sell', { name: this.name(e.player), place: sqName(e.square) }));
+        log(t('log.sell', { name: this.name(e.player), place: sqName(e.square), amt: money(e.amount) }), e.player === this.o.me ? 'good' : 'normal');
+        sc.floatText(`+${money(e.amount)}`, e.square, '#9be08a');
         break;
       case 'mortgage':
         sfx.clink();
-        log(t('log.mortgage', { name: this.name(e.player), place: sqName(e.square) }));
+        log(t('log.mortgage', { name: this.name(e.player), place: sqName(e.square), amt: money(e.amount) }), e.player === this.o.me ? 'good' : 'normal');
+        sc.floatText(`+${money(e.amount)}`, e.square, '#9be08a');
         break;
       case 'unmortgage':
         sfx.coin();
-        log(t('log.unmortgage', { name: this.name(e.player), place: sqName(e.square) }));
+        log(t('log.unmortgage', { name: this.name(e.player), place: sqName(e.square), amt: money(e.amount) }));
+        sc.floatText(`-${money(e.amount)}`, e.square, '#ffd58a');
         break;
       case 'auctionStart':
         sfx.gavel();

@@ -48,6 +48,7 @@ export type ServerMsg =
       opts: RoomOpts;
       startsIn: number; // เก็บไว้ (-1 เสมอ: ไม่มีนับถอยหลังแล้ว เพราะต้องครบ 4 คน)
       match?: boolean; // ห้องของ match จากแพลตฟอร์ม (ไม่มีรหัสห้อง/ready/rematch)
+      elapsedMs?: number; // เวลาที่เกมดำเนินมาแล้ว (ms) ตอนกำลังเล่น: ใช้โชว์นาฬิกาเวลาเกม
     }
   /** state เกมเต็ม (ซ่อนลำดับไพ่) + events ของ action ล่าสุดสำหรับแอนิเมชัน (ว่างตอน resume)
    *  turnMs = เวลาที่เหลือให้ผู้ที่ต้อง action (ไม่มี = บอทเล่นอยู่) */
