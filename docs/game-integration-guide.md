@@ -228,6 +228,35 @@ key ผิด/ถูกเพิกถอน/ถูกแทนที่แล�
 **host:** client (static) ขึ้น Vercel ได้ แต่ **game server ที่ถือ WebSocket ค้างต้องอยู่ host ที่รันโปรเซสยาว ๆ ได้** (Render, Railway, Fly ฯลฯ) Vercel serverless รับ WebSocket ไม่ได้
 ถ้า platform รันในเครื่อง (localhost) แล้ว game server อยู่บน cloud ให้ใช้ tunnel (เช่น cloudflared) ให้ game server เรียก `NAKA_API_URL` ได้ และ `launchUrl` ต้องเป็น https
 
+## 9.1 Deploy game server บน Render (ขั้นตอนตัวอย่าง)
+
+เกมที่ถือ WebSocket ค้างต้องรันเป็นโปรเซสยาว Render (Web Service) ใช้ได้ ขั้นตอนนี้ไม่ผูกกับเกมใด ใช้ได้กับเกมที่ server เสิร์ฟ client (`dist/`) และ WebSocket ในโปรเซสเดียว
+
+1. **ขึ้น GitHub ก่อน** (Render ดึงจาก git): `git init -b main` → ใส่ `.gitignore` (`node_modules`, `dist`, `.env`, `*.zip`, ไฟล์ผลที่ค้าง เช่น `.naka-pending.json`) → commit → สร้าง repo (private ได้) แล้ว push. อย่า commit `.env` หรือ server key
+2. **สร้าง Web Service** ที่ Render (Dashboard → New → Web Service → เลือก repo) หรือผ่านเครื่องมือของทีม
+   - Runtime: Node · Region: ใกล้ผู้เล่น (เช่น Singapore)
+   - Build command: `npm install --include=dev && npm run build` (ต้อง `--include=dev` เพราะ Render ตั้ง `NODE_ENV=production` แล้วข้าม devDependencies ซึ่งมี vite/tsx)
+   - Start command: `npm start` (server ต้องฟังพอร์ตจาก `process.env.PORT`)
+   - Plan: **Starter ขึ้นไปสำหรับใช้จริง** แผน Free หลับเมื่อไม่มีผู้ใช้ (ตื่นช้า ~1 นาที และตัด WebSocket) ใช้ทดสอบได้เท่านั้น
+   - Auto-Deploy: เปิด (deploy ใหม่ทุกครั้งที่ push `main`)
+3. **ตั้ง environment variables** (Dashboard → Environment; การแก้ env ทำให้ deploy ใหม่)
+
+   | env | ค่า |
+   |---|---|
+   | `PLATFORM` | **`naka`** (ต้องตั้งทุกครั้งที่ขึ้น production ถ้าไม่ตั้งเกมจะอยู่โหมดเล่นเอง ไม่ต่อ platform) |
+   | `NAKA_API_URL` | **ต้องตั้ง** dev/staging: `https://naka-lite-api.naka.bot/api` ส่วน production ถามทีม platform |
+   | `NAKA_SERVER_KEY` | **ต้องตั้ง** `gsk_...` จาก Admin → Games → Game server key ใส่ใน Dashboard เท่านั้น ห้ามใส่ใน repo, client, log หรือแชท |
+   | `NODE_VERSION` | เวอร์ชัน Node ที่เกมต้องการ (เช่น `22`) |
+   | `TRUST_PROXY` | `1` เมื่อ server อ่าน IP ผู้ใช้จาก `x-forwarded-for` (Render อยู่หลัง proxy) |
+   | `NAKA_PENDING_FILE` | ที่เก็บผลที่ส่งไม่สำเร็จ ระบบไฟล์ของ Render ล้างทุกครั้งที่ deploy/รีสตาร์ต ถ้าจะใช้จริงให้ติด Persistent Disk (แผนเสียเงิน) แล้วชี้มาที่ดิสก์ |
+
+   ถ้าตั้ง `PLATFORM=naka` โดยไม่มี `NAKA_API_URL` หรือ `NAKA_SERVER_KEY` เกมจะ throw ตอนสตาร์ตและเว็บล่ม ให้ตั้ง **ครบทั้ง 3 ตัวพร้อมกัน**
+4. **ตรวจหลัง deploy**: สถานะเป็น Live → เปิด `https://<service>.onrender.com/` ได้ → log มี `platform=naka` และไม่มี `[naka] SERVER KEY REJECTED` → WebSocket `wss://<service>.onrender.com/ws` ต่อได้
+5. **ลงทะเบียนกับ platform**: ให้ทีม platform ตั้ง Game address เป็น `https://<service>.onrender.com/` (https, เกมต้อง live) และ players min/max ตาม spec (หัวข้อ 8) แล้วทดสอบตามเช็คลิสต์ท้ายหัวข้อ 10 จาก lobby ของ platform จริง
+6. **client กับ server คนละ host** (เช่น client บน Vercel): ตั้ง `VITE_WS_URL=wss://<service>.onrender.com/ws` ตอน build client และให้ server ตรวจ `Origin` ของ WebSocket ให้ตรงกับ origin ของ client
+
+ข้อควรระวัง: เสียง/ไฟล์ asset ขนาดใหญ่ทำให้ build และ deploy ช้า (ควรบีบอัด เช่น mp3/ogg แทน wav), การเปลี่ยน env ทุกครั้งทำให้ deploy ใหม่และตัดผู้เล่นที่กำลังเล่นอยู่ ควรทำตอนไม่มี match
+
 ## 10. ทดสอบเร็ว ๆ ด้วย curl
 
 ```bash
