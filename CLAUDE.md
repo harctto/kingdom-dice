@@ -50,3 +50,15 @@ Windows: อย่าฆ่า `node.exe` ทั้งเครื่อง ป�
 - แต่ละ Phase จบต้อง typecheck + test + เล่นจริงใน browser (2 แท็บ, reload กลางเกม, มือถือ)
 - สุ่มด้วย `crypto.randomInt` ที่ server เท่านั้น; ข้อมูลลับส่งเฉพาะคนที่ควรเห็น
 - Naka: ห้ามมี secret ใน client bundle (`VITE_*` = public); game server ต้อง host แบบโปรเซสยาว ไม่ใช่ serverless
+
+## Deploy (Render)
+
+- Service: `kingdom-dice` (https://kingdom-dice.onrender.com, Render workspace "Thanawut's workspace", region singapore, auto-deploy จาก `main` ของ GitHub private repo `harctto/kingdom-dice`). Build: `npm install --include=dev && npm run build` · Start: `npm start`
+- **กฎ: ทุกครั้งที่ deploy ขึ้น production เพื่อใช้กับ NAKALITE ต้องตั้ง env ให้ครบ 3 ตัวบน Render ก่อน (ถ้าขาด server จะไม่เข้าโหมด platform หรือ throw ตอนสตาร์ต):**
+  - `PLATFORM=naka`
+  - `NAKA_API_URL` (dev/staging: `https://naka-lite-api.naka.bot/api`, production: ยังไม่มี ถามทีม platform)
+  - `NAKA_SERVER_KEY` (`gsk_...` จาก Admin → Games → Game server key; ใส่เป็น env บน Render เท่านั้น ห้ามใส่ใน repo/`.env.example`/client/log/แชท)
+- env อื่นที่ต้องมีเสมอ: `TRUST_PROXY=1`, `NODE_VERSION=22`; ผลที่ส่งไม่สำเร็จเก็บที่ `NAKA_PENDING_FILE` (ค่าเริ่มต้น `.naka-pending.json`) ซึ่งหายเมื่อ deploy/รีสตาร์ตถ้าไม่มี Persistent Disk → ตั้งให้ชี้ไปที่ดิสก์ถาวรเมื่อใช้จริง
+- `PLATFORM=local` (ค่าที่ตั้งไว้ตอนนี้) = โหมดเล่นเอง มีเมนู/ห้อง ผู้เล่นต้องครบ 4 คนจริง ไม่มีบอทเติม ใช้ทดสอบเท่านั้น ไม่ใช่โหมด NAKALITE
+- แผน Free หลับเมื่อไม่มีผู้ใช้ ไม่เหมาะกับ NAKALITE จริง ให้ใช้ Starter ขึ้นไป
+- หลังตั้ง env/deploy: เช็ก log ว่าขึ้น `platform=naka` และไม่มี `[naka] SERVER KEY REJECTED`, ลองเปิดลิงก์ launch จาก platform แล้วดู `npm run naka:smoke` เป็นแบบอ้างอิงพฤติกรรม
