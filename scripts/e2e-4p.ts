@@ -3,6 +3,7 @@
 import { WebSocket } from 'ws';
 import { chooseAction } from '../server/bot.ts';
 import type { ClientMsg, GameActionMsg, ServerMsg } from '../shared/protocol.ts';
+import { DICE_IDS } from '../shared/dice.ts';
 import { standings, whoActs } from '../shared/rules.ts';
 import type { GameState } from '../shared/types.ts';
 
@@ -65,6 +66,7 @@ function drive(c: Client): void {
   send(c, { t: 'act', a: strip(a) });
 }
 
+const pickSent = new Set<number>();
 const send = (c: Client, m: ClientMsg) => {
   if (m.t === 'act') c.inflight = true;
   c.ws.send(JSON.stringify(m));
@@ -83,6 +85,11 @@ function connect(name: string): Promise<Client> {
       if (m.t === 'welcome') c.id = m.you;
       else if (m.t === 'room') {
         c.roomState = m.state;
+        // หน้าเลือกลูกเต๋า: ทุกคนเลือกคนละแบบ (ตามที่นั่ง)
+        if (m.pick && !m.pick.locked && c.id >= 0 && m.pick.picks[c.id] === undefined && !pickSent.has(c.id)) {
+          pickSent.add(c.id);
+          send(c, { t: 'pickDice', dice: DICE_IDS[(c.id * 3) % DICE_IDS.length]! });
+        }
         if (m.state === 'ended' && !done) {
           done = true;
           finish();

@@ -166,6 +166,11 @@ wss.on('connection', (ws, req) => {
         if (err) fail(err);
         return;
       }
+      case 'pickDice': {
+        const err = r.pickDice(s, msg.dice);
+        if (err) fail(err);
+        return;
+      }
       case 'rematch': {
         const err = r.rematch(s);
         if (err) fail(err);

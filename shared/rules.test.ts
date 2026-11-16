@@ -13,11 +13,22 @@ import {
   publicState,
   rentFor,
   seededRng,
+  skillBlocker,
+  skillTargets,
   standings,
   unmortgageCost,
   whoActs,
+  BANDIT_LOSS,
+  EVENT_EVERY,
+  EVENT_FIRST_ROUND,
+  EVENT_LASTS,
+  GO_SALARY,
+  buildCost,
+  buyPrice,
+  jailFine,
 } from './rules.ts';
-import type { Action, DeckName, GameEvent, GameState, Rng } from './types.ts';
+import { DICE, DICE_IDS, GOLDEN_BONUS, LUCKY_SEVEN_BONUS, THIEF_AMOUNT } from './dice.ts';
+import type { Action, DeckName, DiceId, GameEvent, GameState, Rng } from './types.ts';
 
 // ---------- helpers ----------
 function dice(...d: number[]): Rng {
@@ -692,27 +703,28 @@ describe('buildings', () => {
     own(s, 0, 5, 15, 25, 35);
     reject(s, { t: 'build', by: 0, square: 5 }, /colored/);
   });
-  it('selling gives back half the price, evenly', () => {
+  it('selling a building gives the property up: refund, houses back to the bank, square unowned', () => {
     const s = brown();
     s.props[1]!.houses = 2;
     s.props[3]!.houses = 1;
     s.houseSupply = 29;
-    reject(s, { t: 'sellHouse', by: 0, square: 3 }, /evenly/);
-    const r = act(s, { t: 'sellHouse', by: 0, square: 1 }).state;
-    assert.equal(player(r, 0).cash, 1525);
-    assert.equal(r.houseSupply, 30);
+    const r = act(s, { t: 'sellHouse', by: 0, square: 1 });
+    assert.equal(player(r.state, 0).cash, 1500 + 50 + 30); // บ้าน 2 หลัง ครึ่งราคา 25x2 + ครึ่งราคาช่อง 30
+    assert.equal(r.state.props[1]!.owner, null);
+    assert.equal(r.state.props[1]!.houses, 0);
+    assert.equal(r.state.props[1]!.mortgaged, false);
+    assert.equal(r.state.houseSupply, 31);
+    assert.deepEqual(r.events.find((e) => e.t === 'sellHouse'), { t: 'sellHouse', player: 0, square: 1, level: 0, amount: 80 });
+    reject(r.state, { t: 'sellHouse', by: 0, square: 1 }, /do not own/);
+    reject(brown(), { t: 'sellHouse', by: 0, square: 1 }, /Nothing to sell/);
   });
-  it('selling a hotel needs four houses in the bank', () => {
+  it('selling a hotel returns the hotel to the bank', () => {
     const s = brown();
     s.props[1]!.houses = 5;
-    s.props[3]!.houses = 5;
-    s.houseSupply = 3;
-    reject(s, { t: 'sellHouse', by: 0, square: 1 }, /Not enough houses/);
-    s.houseSupply = 4;
+    s.hotelSupply = 11;
     const r = act(s, { t: 'sellHouse', by: 0, square: 1 }).state;
-    assert.equal(r.props[1]!.houses, 4);
-    assert.equal(r.houseSupply, 0);
-    assert.equal(r.hotelSupply, 13);
+    assert.equal(r.hotelSupply, 12);
+    assert.equal(r.props[1]!.owner, null);
   });
 });
 
@@ -944,6 +956,12 @@ describe('random play keeps the rules consistent', () => {
   function botAction(s: GameState, rng: Rng): Action {
     const by = whoActs(s)[0] as number;
     const p = s.players.find((x) => x.id === by)!;
+    if (!s.trade && rng.int(4) === 0 && skillBlocker(s, by) === null) {
+      const arg = DICE[p.dice!].arg;
+      const targets = skillTargets(s, by);
+      if (arg === 'value') return { t: 'useSkill', by, target: 1 + rng.int(6) };
+      return arg === 'player' ? { t: 'useSkill', by, target: targets[rng.int(targets.length)]! } : { t: 'useSkill', by };
+    }
     switch (s.phase.t) {
       case 'roll':
         if (p.inJail && p.cash > 300 && rng.int(2) === 0) return { t: 'payJail', by };
@@ -1004,9 +1022,11 @@ describe('random play keeps the rules consistent', () => {
     let finished = 0;
     for (let seed = 1; seed <= 40; seed++) {
       const rng = seededRng(seed);
+      const ids = Array.from({ length: 2 + (seed % 5) }, (_, i) => i);
       let s = createGame(
-        Array.from({ length: 2 + (seed % 5) }, (_, i) => i),
+        ids,
         rng,
+        Object.fromEntries(ids.map((id) => [id, DICE_IDS[(seed + id * 5) % DICE_IDS.length]!])),
       );
       for (let step = 0; step < 4000 && s.phase.t !== 'over'; step++) {
         const a = botAction(s, rng);
@@ -1023,5 +1043,404 @@ describe('random play keeps the rules consistent', () => {
       assert.equal(standings(s).length, s.players.length);
     }
     assert.ok(finished >= 5, `only ${finished}/40 games finished`);
+  });
+});
+
+
+// ---------- round events ----------
+/** rng ที่กำหนดผล int() ตามคิว (die ว่าง = error ถ้าถูกเรียก) */
+function ints(...v: number[]): Rng {
+  const q = [...v];
+  return { die: () => 1, int: () => q.shift() ?? 0 };
+}
+/** ให้ทุกคนจบตาทันที (ไม่ทอย) จนครบรอบที่ต้องการ แล้วคืน state + events ทั้งหมด */
+function endRounds(s: GameState, rng: Rng, until: number): { state: GameState; events: GameEvent[] } {
+  const events: GameEvent[] = [];
+  let guard = 0;
+  while (s.round < until && guard++ < 200) {
+    s.phase = { t: 'end' };
+    const r = applyAction(s, { t: 'endTurn', by: s.current }, rng);
+    if (!r.ok) throw new Error(r.error);
+    s = r.state;
+    events.push(...r.events);
+  }
+  return { state: s, events };
+}
+
+describe('rounds and round events', () => {
+  it('starts at round 1 with no event, and counts a round each time play wraps past the first seat', () => {
+    const s = setup(3);
+    assert.equal(s.round, 1);
+    assert.equal(s.event, null);
+    const r = endRounds(s, ints(), 2);
+    assert.equal(r.state.round, 2);
+    assert.equal(r.events.filter((e) => e.t === 'round').length, 1);
+    assert.deepEqual(
+      r.events.find((e) => e.t === 'round'),
+      { t: 'round', n: 2 },
+    );
+  });
+  it('bankrupt seats do not stop the round counter', () => {
+    const s = setup(3);
+    s.players[0]!.bankrupt = true;
+    s.current = 1;
+    const r = endRounds(s, ints(), 3);
+    assert.equal(r.state.round, 3);
+  });
+  it('no event before the first event round; one is drawn on it', () => {
+    const s = setup(3);
+    const early = endRounds(s, ints(), EVENT_FIRST_ROUND - 1);
+    assert.equal(early.state.event, null);
+    const r = endRounds(early.state, ints(0), EVENT_FIRST_ROUND); // 0 = festival
+    assert.deepEqual(r.state.event, { id: 'festival', until: EVENT_FIRST_ROUND + EVENT_LASTS - 1 });
+    // 'roundEvent' อยู่ระหว่าง 'round' กับ 'turn'
+    const kinds = r.events.map((e) => e.t);
+    const i = kinds.lastIndexOf('round');
+    assert.equal(kinds[i + 1], 'roundEvent');
+    assert.equal(kinds[i + 2], 'turn');
+  });
+  it('an event ends after its rounds and the next one comes EVENT_EVERY rounds after the first', () => {
+    let s = endRounds(setup(3), ints(0), EVENT_FIRST_ROUND).state; // festival
+    const ended = endRounds(s, ints(), EVENT_FIRST_ROUND + EVENT_LASTS);
+    assert.equal(ended.state.event, null);
+    assert.ok(ended.events.some((e) => e.t === 'roundEventEnd' && e.id === 'festival'));
+    s = endRounds(ended.state, ints(1), EVENT_FIRST_ROUND + EVENT_EVERY).state; // boom
+    assert.equal(s.event?.id, 'boom');
+  });
+  it('festival doubles the Go salary', () => {
+    const s = setup(3);
+    s.event = { id: 'festival', until: 9 };
+    at(s, 0, 38);
+    const r = roll(s, 2, 2);
+    assert.ok(r.events.some((e) => e.t === 'passGo' && e.amount === GO_SALARY * 2));
+  });
+  it('boom raises rent by 50%', () => {
+    const s = setup(3);
+    own(s, 1, 3);
+    const base = rentFor(s, 3, 0);
+    s.event = { id: 'boom', until: 9 };
+    assert.equal(rentFor(s, 3, 0), Math.round(base * 1.5));
+  });
+  it('drought waives rent for one colour set only', () => {
+    const s = setup(3);
+    own(s, 1, 1, 3, 6);
+    s.event = { id: 'drought', until: 9, group: 'brown' };
+    assert.equal(rentFor(s, 3, 0), 0);
+    assert.ok(rentFor(s, 6, 0) > 0);
+    assert.equal(player(roll(s, 1, 2).state, 0).cash, 1500); // ลงช่องสีน้ำตาลของคนอื่น: ไม่เสียค่าเช่า
+  });
+  it('drought picks a colour set', () => {
+    const d = endRounds(setup(3), ints(2, 5), EVENT_FIRST_ROUND).state; // 2 = drought, group index 5 = yellow
+    assert.deepEqual(d.event, { id: 'drought', until: EVENT_FIRST_ROUND + EVENT_LASTS - 1, group: 'yellow' });
+  });
+  it('bandits take from the richest cash, once, and never push anyone into debt', () => {
+    const s = setup(3);
+    cash(s, 1, 2000);
+    cash(s, 2, 30);
+    const r = endRounds(s, ints(3), EVENT_FIRST_ROUND);
+    assert.equal(player(r.state, 1).cash, 2000 - BANDIT_LOSS);
+    assert.equal(r.state.event?.until, EVENT_FIRST_ROUND); // ครั้งเดียว หมดในรอบถัดไป
+    assert.equal(r.events.filter((e) => e.t === 'pay' && e.reason === 'event').length, 1);
+    // คนที่รวยสุดแต่มีไม่ถึง 100 ก็โดนแค่เท่าที่มี
+    const poor = setup(3);
+    poor.players.forEach((p) => (p.cash = 40));
+    cash(poor, 2, 60);
+    const r2 = endRounds(poor, ints(3), EVENT_FIRST_ROUND);
+    assert.equal(player(r2.state, 2).cash, 0);
+    assert.notEqual(r2.state.phase.t, 'debt');
+  });
+  it('a tie for richest is broken by seat order', () => {
+    const r = endRounds(setup(3), ints(3), EVENT_FIRST_ROUND);
+    assert.equal(player(r.state, 0).cash, 1500 - BANDIT_LOSS);
+  });
+});
+
+// ---------- dice: passive abilities ----------
+const give = (s: GameState, id: number, dice: DiceId) => void (player(s, id).dice = dice);
+
+describe('dice: passive abilities', () => {
+  it('createGame assigns the chosen dice, or none by default', () => {
+    const none = createGame([0, 1], seededRng(1));
+    assert.ok(none.players.every((p) => p.dice === null && p.cooldown === 0 && !p.frozen));
+    const g = createGame([0, 1], seededRng(1), { 0: 'golden', 1: 'swap' });
+    assert.equal(g.players.find((p) => p.id === 0)!.dice, 'golden');
+    assert.equal(g.players.find((p) => p.id === 1)!.dice, 'swap');
+  });
+  it('the 12 dice are all defined, 6 passive and 6 active', () => {
+    assert.equal(DICE_IDS.length, 12);
+    assert.equal(new Set(DICE_IDS).size, 12);
+    assert.equal(DICE_IDS.filter((d) => DICE[d].kind === 'passive').length, 6);
+    for (const d of DICE_IDS) if (DICE[d].kind === 'active') assert.ok(DICE[d].cooldown > 0 && DICE[d].phases.length > 0, d);
+  });
+  it('golden adds a bonus to the Go salary (and festival only doubles the base)', () => {
+    const s = setup(3);
+    give(s, 0, 'golden');
+    at(s, 0, 38);
+    assert.equal(player(roll(s, 2, 2).state, 0).cash, 1500 + GO_SALARY + GOLDEN_BONUS);
+    const f = setup(3);
+    give(f, 0, 'golden');
+    f.event = { id: 'festival', until: 9 };
+    at(f, 0, 38);
+    assert.equal(player(roll(f, 2, 2).state, 0).cash, 1500 + GO_SALARY * 2 + GOLDEN_BONUS);
+  });
+  it('luckySeven pays a bonus on a total of 7 only', () => {
+    const s = setup(3);
+    give(s, 0, 'luckySeven');
+    at(s, 0, 1); // 1 + 7 = ช่อง 8 (ที่ว่าง) ไม่ใช่ช่องไพ่
+    const r = rollRaw(s, 3, 4);
+    assert.equal(player(r.state, 0).cash, 1500 + LUCKY_SEVEN_BONUS);
+    assert.ok(r.events.some((e) => e.t === 'perk' && e.dice === 'luckySeven' && e.amount === LUCKY_SEVEN_BONUS));
+    assert.equal(player(rollRaw(s, 2, 3).state, 0).cash, 1500);
+    const other = setup(3);
+    give(other, 1, 'luckySeven');
+    at(other, 0, 1);
+    assert.equal(player(rollRaw(other, 3, 4).state, 0).cash, 1500, 'only the owner is paid');
+  });
+  it('merchant buys unowned squares 15% cheaper, auctions are not discounted', () => {
+    const s = setup(3);
+    give(s, 0, 'merchant');
+    assert.equal(buyPrice(s, 0, 3), 50); // 60 * 0.85 = 51 → 50
+    assert.equal(buyPrice(s, 1, 3), 60);
+    const r = rollRaw(s, 1, 2).state; // ลงช่อง 3
+    const bought = act(r, { t: 'buy', by: 0 });
+    assert.equal(player(bought.state, 0).cash, 1500 - 50);
+    assert.ok(bought.events.some((e) => e.t === 'buy' && e.price === 50));
+    const poor = rollRaw(s, 1, 2).state;
+    cash(poor, 0, 49);
+    reject(poor, { t: 'buy', by: 0 }, /Not enough cash/);
+    cash(poor, 0, 50);
+    assert.equal(act(poor, { t: 'buy', by: 0 }).state.props[3]!.owner, 0);
+  });
+  it('builder pays 25% less per house', () => {
+    const s = setup(3);
+    give(s, 0, 'builder');
+    own(s, 0, 1, 3);
+    s.phase = { t: 'end' };
+    assert.equal(buildCost(s, 0, 1), 40); // 50 * 0.75 = 37.5 → 40
+    assert.equal(buildCost(s, 1, 1), 50);
+    const r = act(s, { t: 'build', by: 0, square: 1 });
+    assert.equal(player(r.state, 0).cash, 1500 - 40);
+    cash(s, 0, 39);
+    assert.equal(buildBlocker(s, 0, 1), 'cash');
+    cash(s, 0, 40);
+    assert.equal(buildBlocker(s, 0, 1), null);
+  });
+  it('key pays no jail fine, neither voluntarily nor on the forced third turn', () => {
+    const s = setup(3);
+    give(s, 0, 'key');
+    player(s, 0).inJail = true;
+    assert.equal(jailFine(s, 0), 0);
+    const r = act(s, { t: 'payJail', by: 0 }, 2, 3);
+    assert.equal(player(r.state, 0).cash, 1500);
+    assert.ok(!r.events.some((e) => e.t === 'pay' && e.reason === 'fine'));
+    const forced = setup(3);
+    give(forced, 0, 'key');
+    player(forced, 0).inJail = true;
+    player(forced, 0).jailTurns = 2;
+    cash(forced, 0, 0);
+    const f = rollRaw(forced, 2, 3);
+    assert.equal(f.state.phase.t === 'debt', false, 'free fine never becomes a debt');
+    assert.equal(player(f.state, 0).inJail, false);
+  });
+  it('tycoon collects 20% more rent (stacking with boom)', () => {
+    const s = setup(3);
+    own(s, 1, 3);
+    const base = rentFor(s, 3, 0);
+    give(s, 1, 'tycoon');
+    assert.equal(rentFor(s, 3, 0), Math.round(base * 1.2));
+    s.event = { id: 'boom', until: 9 };
+    assert.equal(rentFor(s, 3, 0), Math.round(Math.round(base * 1.5) * 1.2));
+    assert.equal(rentFor({ ...s, event: null }, 3, 0) > base, true);
+  });
+});
+
+// ---------- dice: active abilities ----------
+describe('dice: active abilities', () => {
+  it('only active dice can be used, and only on your own turn', () => {
+    const s = setup(4);
+    reject(s, { t: 'useSkill', by: 0 }, /no active ability/);
+    give(s, 0, 'golden');
+    reject(s, { t: 'useSkill', by: 0 }, /no active ability/);
+    give(s, 1, 'twin');
+    reject(s, { t: 'useSkill', by: 1 }, /Not your turn/);
+  });
+  it("the cooldown counts the owner's own turns", () => {
+    let s = setup(3);
+    give(s, 0, 'twin');
+    player(s, 0).cooldown = 2;
+    assert.equal(skillBlocker(s, 0), 'Ability is recharging');
+    const ownerTurn = () => {
+      do {
+        s.phase = { t: 'end' };
+        s = act(s, { t: 'endTurn', by: s.current }).state;
+      } while (s.current !== 0);
+    };
+    ownerTurn();
+    assert.equal(player(s, 0).cooldown, 1);
+    ownerTurn();
+    assert.equal(player(s, 0).cooldown, 0);
+    assert.equal(skillBlocker(s, 0), null);
+  });
+  it('twin rolls doubles, so you roll again', () => {
+    const s = setup(3);
+    give(s, 0, 'twin');
+    own(s, 0, 6); // 3+3 = 6: ลงช่องของตัวเอง ไม่ติด phase buy
+    const r = act(s, { t: 'useSkill', by: 0 }, 3);
+    assert.deepEqual(r.state.lastRoll, [3, 3]);
+    assert.equal(player(r.state, 0).cooldown, DICE.twin.cooldown);
+    assert.equal(r.state.rollAgain, true);
+    assert.deepEqual(r.state.phase, { t: 'roll' });
+    assert.ok(r.events.some((e) => e.t === 'skill' && e.dice === 'twin'));
+    assert.deepEqual(r.events.find((e) => e.t === 'roll'), { t: 'roll', player: 0, dice: [3, 3] });
+  });
+  it('twin can only be used before rolling', () => {
+    const s = setup(3);
+    give(s, 0, 'twin');
+    s.phase = { t: 'end' };
+    reject(s, { t: 'useSkill', by: 0 }, /Not allowed now/);
+  });
+  it('loaded fixes one die and rolls the other', () => {
+    const s = setup(3);
+    give(s, 0, 'loaded');
+    own(s, 0, 6);
+    const r = act(s, { t: 'useSkill', by: 0, target: 4 }, 2); // ลูกที่สอง = 2 → รวม 6
+    assert.deepEqual(r.state.lastRoll, [4, 2]);
+    assert.equal(player(r.state, 0).pos, 6);
+    assert.equal(player(r.state, 0).cooldown, DICE.loaded.cooldown);
+  });
+  it('loaded needs a number from 1 to 6', () => {
+    const s = setup(3);
+    give(s, 0, 'loaded');
+    reject(s, { t: 'useSkill', by: 0 }, /1 to 6/, 1, 1);
+    reject(s, { t: 'useSkill', by: 0, target: 0 }, /1 to 6/, 1, 1);
+    reject(s, { t: 'useSkill', by: 0, target: 7 }, /1 to 6/, 1, 1);
+    assert.equal(player(s, 0).cooldown, 0, 'a rejected action changes nothing');
+  });
+  it('shield cancels the rent that is due, then recharges', () => {
+    const s = setup(4);
+    give(s, 0, 'shield');
+    own(s, 1, 3);
+    const rolled = rollRaw(s, 1, 2).state;
+    assert.equal(rolled.phase.t, 'rent');
+    const r = act(rolled, { t: 'useSkill', by: 0 });
+    assert.equal(player(r.state, 0).cash, 1500);
+    assert.equal(player(r.state, 1).cash, 1500);
+    assert.equal(r.state.phase.t, 'end');
+    assert.equal(player(r.state, 0).cooldown, DICE.shield.cooldown);
+    assert.deepEqual(r.events[0], { t: 'skill', player: 0, dice: 'shield', target: 1 });
+    reject({ ...rolled, players: r.state.players }, { t: 'useSkill', by: 0 }, /recharging/);
+  });
+  it('shield only works while rent is due', () => {
+    const s = setup(4);
+    give(s, 0, 'shield');
+    reject(s, { t: 'useSkill', by: 0 }, /Not allowed now/);
+  });
+  it('thief takes up to the steal amount in cash', () => {
+    let s = setup(4);
+    give(s, 3, 'thief');
+    s.current = 3;
+    s = act(s, { t: 'useSkill', by: 3, target: 0 }).state;
+    assert.equal(player(s, 0).cash, 1500 - THIEF_AMOUNT);
+    assert.equal(player(s, 3).cash, 1500 + THIEF_AMOUNT);
+    const poor = setup(4);
+    give(poor, 3, 'thief');
+    poor.current = 3;
+    cash(poor, 1, 30);
+    cash(poor, 0, 0);
+    cash(poor, 2, 0);
+    const r = act(poor, { t: 'useSkill', by: 3, target: 1 });
+    assert.equal(player(r.state, 1).cash, 0);
+    assert.equal(player(r.state, 3).cash, 1530);
+    assert.ok(r.events.some((e) => e.t === 'pay' && e.reason === 'skill' && e.amount === 30));
+  });
+  it('thief needs a target with cash', () => {
+    const s = setup(4);
+    give(s, 3, 'thief');
+    s.current = 3;
+    s.players.forEach((p) => p.id !== 3 && (p.cash = 0));
+    assert.equal(skillBlocker(s, 3), 'No valid target');
+    reject(s, { t: 'useSkill', by: 3, target: 0 }, /No valid target/);
+  });
+  it('frost makes the target skip their next turn, once', () => {
+    let s = setup(4);
+    give(s, 2, 'frost');
+    s.current = 2;
+    s = act(s, { t: 'useSkill', by: 2, target: 3 }).state;
+    assert.ok(player(s, 3).frozen);
+    s.phase = { t: 'end' };
+    const r = act(s, { t: 'endTurn', by: 2 });
+    assert.equal(r.state.current, 0, 'seat 3 is skipped');
+    assert.ok(r.events.some((e) => e.t === 'skip' && e.player === 3));
+    assert.ok(!player(r.state, 3).frozen);
+  });
+  it('frost needs a valid target, never yourself, never a bankrupt or already frozen player', () => {
+    const s = setup(4);
+    give(s, 2, 'frost');
+    s.current = 2;
+    reject(s, { t: 'useSkill', by: 2 }, /target/i);
+    reject(s, { t: 'useSkill', by: 2, target: 2 }, /target/i);
+    player(s, 1).bankrupt = true;
+    reject(s, { t: 'useSkill', by: 2, target: 1 }, /target/i);
+    player(s, 3).frozen = true;
+    assert.deepEqual(skillTargets(s, 2), [0]);
+  });
+  it('the turn loop still finds a player when the others are frozen', () => {
+    const s = setup(2);
+    player(s, 1).frozen = true;
+    s.phase = { t: 'end' };
+    const r = act(s, { t: 'endTurn', by: 0 });
+    assert.equal(r.state.current, 0, 'only seat 0 can play');
+    assert.equal(r.state.round, 2);
+  });
+  it('swap trades places with a rival instead of rolling, and you land on the new square', () => {
+    const s = setup(3);
+    give(s, 0, 'swap');
+    at(s, 0, 4);
+    at(s, 1, 6); // Oriental: ว่าง → เราซื้อได้
+    const r = act(s, { t: 'useSkill', by: 0, target: 1 });
+    assert.equal(player(r.state, 0).pos, 6);
+    assert.equal(player(r.state, 1).pos, 4);
+    assert.deepEqual(r.state.phase, { t: 'buy', square: 6 });
+    assert.ok(r.events.some((e) => e.t === 'swap' && e.a === 0 && e.b === 1 && e.posA === 6 && e.posB === 4));
+    assert.equal(player(r.state, 0).cooldown, DICE.swap.cooldown);
+    assert.equal(r.state.moved, true);
+  });
+  it('swap pays no Go salary and cannot be used in jail, on the same square, or on a jailed rival', () => {
+    const s = setup(3);
+    give(s, 0, 'swap');
+    at(s, 0, 30);
+    at(s, 1, 1);
+    at(s, 2, 30);
+    const r = act(s, { t: 'useSkill', by: 0, target: 1 });
+    assert.equal(player(r.state, 0).cash, 1500, 'no salary for going backwards or forwards by swap');
+    assert.deepEqual(skillTargets(s, 0), [1], 'same square excluded');
+    player(s, 1).inJail = true;
+    assert.deepEqual(skillTargets(s, 0), []);
+    assert.equal(skillBlocker(s, 0), 'No valid target');
+    const j = setup(3);
+    give(j, 0, 'swap');
+    player(j, 0).inJail = true;
+    assert.equal(skillBlocker(j, 0), 'No valid target');
+  });
+  it('swap onto an owned utility charges rent from a fresh roll', () => {
+    const s = setup(3);
+    give(s, 0, 'swap');
+    own(s, 1, 12);
+    at(s, 0, 4);
+    at(s, 1, 12);
+    const r = act(s, { t: 'useSkill', by: 0, target: 1 }, 2, 3); // ทอยเต๋าใหม่ 5 → 4x = 20
+    assert.deepEqual(r.state.phase, { t: 'rent', square: 12, owner: 1, amount: 20 });
+  });
+  it('abilities are blocked while a trade is pending, in debt and after game over', () => {
+    const s = setup(4);
+    give(s, 3, 'thief');
+    s.current = 3;
+    s.trade = { from: 3, to: 0, give: side(10), get: side() };
+    assert.notEqual(skillBlocker(s, 3), null);
+    s.trade = null;
+    s.phase = { t: 'debt', creditor: null, amount: 9999, resume: { t: 'after' } };
+    assert.notEqual(skillBlocker(s, 3), null);
+    s.phase = { t: 'over' };
+    assert.notEqual(skillBlocker(s, 3), null);
   });
 });

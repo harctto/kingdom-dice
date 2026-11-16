@@ -14,18 +14,7 @@ function readFlag(key: string): boolean {
 
 // ---------- เพลงพื้นหลัง: ไฟล์ใน client/public/assets/bgMusic (เพิ่ม/ลบไฟล์แล้วแก้รายการนี้) ----------
 const BG_DIR = '/assets/bgMusic/';
-const BG_TRACKS = [
-  'Ambient 1.wav',
-  'Ambient 2.wav',
-  'Ambient 3.wav',
-  'Ambient 4.wav',
-  'Ambient 5.wav',
-  'Ambient 6.wav',
-  'Ambient 7 .wav',
-  'Ambient 8.wav',
-  'Ambient 9.wav',
-  'Ambient 10.wav',
-];
+const BG_TRACKS = Array.from({ length: 10 }, (_, i) => `track${i + 1}.mp3`);
 const MUSIC_GAIN_MAX = 1.4; // สไลเดอร์ 100% ; ค่าเริ่มต้น 50% = 0.7
 const VOL_KEY = 'monopoly.musicVol';
 function readVol(): number {

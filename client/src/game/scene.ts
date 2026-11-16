@@ -1,15 +1,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { SQUARES, groupSquares } from '../../../shared/board.ts';
-import type { Group, GameState } from '../../../shared/types.ts';
+import type { DiceId, Group, GameState } from '../../../shared/types.ts';
 import { animationClips, characterModel, fit, hexModel, shadowed } from './assets.ts';
+import { buildDie } from './diceModels.ts';
 import { HALF, SC, SIDE_D, TILE_H, seatStyle, tilePlace } from './layout.ts';
 import { buildDecor, grassMaterial } from './decor.ts';
 import { paintTile, resetTileSizes } from './tileTexture.ts';
@@ -40,21 +40,22 @@ function ownerTexture(css: string): THREE.CanvasTexture {
   let t = ownerTextures.get(css);
   if (t) return t;
   const c = document.createElement('canvas');
-  c.width = 160;
-  c.height = 256;
+  c.width = 320;
+  c.height = 512;
   const x = c.getContext('2d')!;
   x.fillStyle = css;
   x.globalAlpha = 0.24;
-  x.fillRect(0, 0, 160, 256);
+  x.fillRect(0, 0, 320, 512);
   x.globalAlpha = 1;
   x.strokeStyle = css;
-  x.lineWidth = 16;
-  x.strokeRect(8, 8, 144, 240);
+  x.lineWidth = 32;
+  x.strokeRect(16, 16, 288, 480);
   x.strokeStyle = 'rgba(255,255,255,0.85)';
-  x.lineWidth = 3;
-  x.strokeRect(19, 19, 122, 218);
+  x.lineWidth = 6;
+  x.strokeRect(38, 38, 244, 436);
   t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 16;
   ownerTextures.set(css, t);
   return t;
 }
@@ -133,7 +134,7 @@ export class GameScene {
   private marks = new Map<number, THREE.Group>();
   private houses = new Map<number, THREE.Object3D[]>();
   private pieces = new Map<number, Piece>();
-  private dice: THREE.Mesh[] = [];
+  private dice: THREE.Object3D[] = [];
   private tweens = new Set<Tween>();
   private clips = new Map<string, THREE.AnimationClip>();
   private raf = 0;
@@ -144,6 +145,7 @@ export class GameScene {
   private marker: THREE.Group | null = null;
   private meId = -1;
   private turnMark: THREE.Group | null = null;
+  private activity: { sq: number; mesh: THREE.Mesh; mat: THREE.ShaderMaterial } | null = null;
   private monos = new Map<number, { frame: THREE.Mesh; badge: THREE.Sprite }>();
   private monoOwners = new Map<Group, number>();
   private focused: number | null = null;
@@ -153,9 +155,10 @@ export class GameScene {
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // จอความละเอียดปกติบนเดสก์ท็อปเรนเดอร์เกินเล็กน้อย (supersample) ให้ขอบคม; มือถือใช้ค่าจอจริง
+    this.renderer.setPixelRatio(Math.min(Math.max(window.devicePixelRatio, window.innerWidth >= 900 ? 1.5 : 1), 2));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
     host.prepend(this.renderer.domElement);
@@ -251,7 +254,7 @@ export class GameScene {
       pmrem.dispose();
 
       const size = this.renderer.getSize(new THREE.Vector2());
-      const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+      const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 8 });
       const composer = new EffectComposer(this.renderer, target);
       composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.22, 0.5, 2.2);
@@ -375,55 +378,35 @@ export class GameScene {
   }
   private clouds: THREE.Object3D[] = [];
 
+  private diceSets = new Map<string, THREE.Object3D[]>();
+  private diceStyle: DiceId | null | undefined = undefined;
+
   private buildDice(): void {
-    // หน้าลูกเต๋า: งาช้างไล่เฉด + จุดแบบเว้าลึก (ไล่สีเข้มที่ขอบ สว่างที่กลาง) ไม่มีเส้นกรอบ เพราะมุมโค้งมนอยู่ที่ geometry
-    const face = (n: number): THREE.MeshPhysicalMaterial => {
-      const S = 256;
-      const c = document.createElement('canvas');
-      c.width = c.height = S;
-      const x = c.getContext('2d')!;
-      const bg = x.createRadialGradient(S * 0.42, S * 0.38, S * 0.1, S / 2, S / 2, S * 0.78);
-      bg.addColorStop(0, '#fff8e6');
-      bg.addColorStop(1, '#ead9b0');
-      x.fillStyle = bg;
-      x.fillRect(0, 0, S, S);
-      const a = 0.25 * S;
-      const m = S / 2;
-      const b = 0.75 * S;
-      const spots: Record<number, [number, number][]> = {
-        1: [[m, m]],
-        2: [[a, a], [b, b]],
-        3: [[a, a], [m, m], [b, b]],
-        4: [[a, a], [b, a], [a, b], [b, b]],
-        5: [[a, a], [b, a], [m, m], [a, b], [b, b]],
-        6: [[a, 0.22 * S], [b, 0.22 * S], [a, m], [b, m], [a, 0.78 * S], [b, 0.78 * S]],
-      };
-      for (const [px, py] of spots[n]!) {
-        const r = n === 1 ? 0.15 * S : 0.095 * S;
-        const red = n === 1;
-        const g = x.createRadialGradient(px - r * 0.3, py - r * 0.3, r * 0.1, px, py, r);
-        g.addColorStop(0, red ? '#e0483a' : '#5a4630');
-        g.addColorStop(1, red ? '#8c1810' : '#1d130a');
-        x.fillStyle = g;
-        x.beginPath();
-        x.arc(px, py, r, 0, Math.PI * 2);
-        x.fill();
-      }
-      const t = new THREE.CanvasTexture(c);
-      t.colorSpace = THREE.SRGBColorSpace;
-      t.anisotropy = 4;
-      return new THREE.MeshPhysicalMaterial({ map: t, roughness: 0.32, clearcoat: 0.8, clearcoatRoughness: 0.25 });
-    };
-    // +x,-x,+y,-y,+z,-z : ด้านตรงข้ามรวมกันได้ 7
-    const mats = [3, 4, 1, 6, 2, 5].map(face);
-    const size = 0.72 * SC;
-    for (let k = 0; k < 2; k++) {
-      const d = new THREE.Mesh(new RoundedBoxGeometry(size, size, size, 5, size * 0.2), mats);
-      d.castShadow = true;
-      d.position.set((k === 0 ? -0.8 : 0.8) * SC, 0.12 + 0.35 * SC, 0.2 * SC);
-      d.visible = false;
+    this.setDiceStyle(null);
+  }
+
+  /** เปลี่ยนโมเดลลูกเต๋าเป็นของผู้เล่นที่กำลังทอย (null = ลูกเต๋าธรรมดา). แต่ละแบบสร้างครั้งเดียวแล้วแคช สลับเข้า-ออกฉาก */
+  setDiceStyle(id: DiceId | null): void {
+    if (this.diceStyle === id && this.dice.length) return;
+    this.diceStyle = id;
+    const key = id ?? 'plain';
+    const was = this.dice[0];
+    const shown = was?.visible ?? false;
+    for (const d of this.dice) this.scene.remove(d);
+    let set = this.diceSets.get(key);
+    if (!set) {
+      const size = 0.72 * SC;
+      set = [0, 1].map((k) => {
+        const d = buildDie(id, size);
+        d.position.set((k === 0 ? -0.8 : 0.8) * SC, 0.12 + 0.35 * SC, 0.2 * SC);
+        return d;
+      });
+      this.diceSets.set(key, set);
+    }
+    this.dice = set;
+    for (const d of this.dice) {
+      d.visible = shown;
       this.scene.add(d);
-      this.dice.push(d);
     }
   }
 
@@ -517,12 +500,12 @@ export class GameScene {
     });
     this.dice.forEach((d) => (d.visible = true));
     const spin = [new THREE.Vector3(1, 0.6, 0.3).normalize(), new THREE.Vector3(0.3, 1, 0.7).normalize()];
-    await this.tween(1500, (k) => {
+    await this.tween(850, (k) => {
       this.dice.forEach((d, n) => {
         const f = finals[n]!;
-        const bounce = Math.abs(Math.sin(k * Math.PI * 3.6)) * (1 - k) * 2.4 * SC;
+        const bounce = Math.abs(Math.sin(k * Math.PI * 2.6)) * (1 - k) * 2.4 * SC;
         d.position.set(f.x * ease(k) + (1 - ease(k)) * (n === 0 ? -3 : 3) * SC, 0.12 + 0.35 * SC + bounce, f.z * ease(k) + (1 - ease(k)) * -2 * SC);
-        const tumble = new THREE.Quaternion().setFromAxisAngle(spin[n]!, (1 - k) * Math.PI * 13);
+        const tumble = new THREE.Quaternion().setFromAxisAngle(spin[n]!, (1 - k) * Math.PI * 9);
         d.quaternion.copy(f.q).premultiply(tumble);
       });
     });
@@ -829,7 +812,7 @@ export class GameScene {
     const dir = this.camera.position.clone().sub(this.controls.target).normalize();
     dir.y = Math.max(dir.y, 0.7);
     const target = new THREE.Vector3(0, 0.3, 0);
-    await this.flyTo(target.clone().add(dir.normalize().multiplyScalar(12.5 * SC)), target, 500);
+    await this.flyTo(target.clone().add(dir.normalize().multiplyScalar(12.5 * SC)), target, 300);
     await action();
   }
 
@@ -906,6 +889,49 @@ export class GameScene {
     g.userData = { id };
     piece.root.add(g);
     this.turnMark = g;
+  }
+
+  /** แสงวิ่งรอบขอบช่องที่มีคนกำลังทำกิจกรรม (null = ไม่มี) */
+  setActivity(sq: number | null, css: string): void {
+    if (this.activity && this.activity.sq === sq) {
+      (this.activity.mat.uniforms.uColor!.value as THREE.Color).set(css);
+      return;
+    }
+    if (this.activity) {
+      this.activity.mesh.parent?.remove(this.activity.mesh);
+      this.activity.mesh.geometry.dispose();
+      this.activity.mat.dispose();
+      this.activity = null;
+    }
+    if (sq === null) return;
+    const p = tilePlace(sq);
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: { uTime: { value: 0 }, uColor: { value: new THREE.Color(css) }, uSize: { value: new THREE.Vector2(p.w - 0.04, p.d - 0.04) } },
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `
+        varying vec2 vUv;
+        uniform float uTime;
+        uniform vec3 uColor;
+        uniform vec2 uSize;
+        void main() {
+          vec2 p = (vUv - 0.5) * uSize;
+          vec2 h = uSize * 0.5;
+          float d = min(h.x - abs(p.x), h.y - abs(p.y));
+          float band = 1.0 - smoothstep(0.16, 0.22, d);
+          float ang = atan(p.y / h.y, p.x / h.x) / 6.28318;
+          float head = pow(1.0 - fract(ang - uTime * 0.4), 6.0) + pow(1.0 - fract(ang - uTime * 0.4 + 0.5), 6.0);
+          float a = band * (0.6 + 0.4 * head);
+          gl_FragColor = vec4(mix(uColor * 0.75, vec3(1.0, 0.96, 0.7), clamp(head, 0.0, 1.0)), min(a, 1.0));
+        }`,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(p.w - 0.04, p.d - 0.04), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.y = TILE_H + 0.035;
+    mesh.renderOrder = 6;
+    this.tileGroups[sq]!.add(mesh);
+    this.activity = { sq, mesh, mat };
   }
 
   /** ซูมกล้องเข้าหาช่องที่กำลังประมูล/เสนอซื้อ (null = ซูมออกกลับท่าเดิม). เรียกซ้ำด้วยช่องเดิมไม่ทำอะไร */
@@ -1005,6 +1031,7 @@ export class GameScene {
       sprite.position.y = CHAR_HEIGHT + 1.55 + Math.sin(tt * 4) * 0.14;
       ring.scale.setScalar(SC * (1 + 0.15 * Math.sin(tt * 3)));
     }
+    if (this.activity) this.activity.mat.uniforms.uTime!.value = now / 1000;
     if (this.monos.size) {
       const tt = now / 1000;
       const pulse = 0.55 + 0.45 * Math.sin(tt * 3);

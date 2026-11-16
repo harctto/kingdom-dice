@@ -5,6 +5,8 @@ export const MAX_PLAYERS = 4; // เล่นได้เมื่อครบ 4
 export const DEFAULT_SEATS = 4;
 export const BOT_DELAY_MS = 900; // หน่วงบอทให้ client ทันเล่นแอนิเมชัน
 export const TURN_SEC = 30; // เวลาต่อหนึ่งการตัดสินใจ: หมดแล้วบอทเล่นแทนจนจบตา
+export const PICK_SEC = 20; // เวลาเลือกลูกเต๋าหลังกดเริ่มเกม: หมดแล้วคนที่ยังไม่เลือกถูกสุ่มให้
+export const PICK_REVEAL_MS = 2500; // โชว์ลูกเต๋าที่ทุกคนได้ก่อนเข้าเกม
 export const AFK_STRIKES_MAX = 3; // หมดเวลาติดกันครบนี้ (ไม่มี action เลยระหว่างนั้น) → บอทรับที่นั่งถาวร
 
 export const NAME_MAX = 14;

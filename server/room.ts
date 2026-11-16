@@ -8,12 +8,15 @@ import {
   MATCH_WAIT_SEC,
   MAX_PLAYERS,
   MIN_PLAYERS,
+  PICK_REVEAL_MS,
+  PICK_SEC,
   RECONNECT_GRACE_SEC,
   TURN_SEC,
 } from '../shared/constants.ts';
 import type { GameActionMsg, PlayerInfo, RoomOpts, RoomState, ServerMsg } from '../shared/protocol.ts';
+import { DICE_IDS } from '../shared/dice.ts';
 import { applyAction, createGame, publicState, standings, whoActs } from '../shared/rules.ts';
-import type { Action, GameEvent, GameState, Rng } from '../shared/types.ts';
+import type { Action, DiceId, GameEvent, GameState, Rng } from '../shared/types.ts';
 import type { MatchInfo, MatchReport } from './platform/adapter.ts';
 import { type BotMemory, chooseAction, newBotMemory } from './bot.ts';
 import { cryptoRng } from './rng.ts';
@@ -52,6 +55,8 @@ export interface RoomEnv {
   rng?: Rng;
   /** บอทเติมที่นั่งได้ (เฉพาะ dev: โหมดจริงต้องเป็นคนครบ 4) */
   allowBots?: boolean;
+  /** เวลาเลือกลูกเต๋า (วินาที) ค่าเริ่มต้น PICK_SEC; 0 = ข้ามหน้าเลือก สุ่มให้ทุกคนแล้วเริ่มเกมทันที (ใช้ในเทสต์) */
+  pickSec?: number;
   /** ถูกเรียกครั้งเดียวเมื่อเกมจบ พร้อมอันดับทุกคน (ใช้ส่งผลให้แพลตฟอร์ม) */
   onResult?: (result: { playerId: number; rank: number }[]) => void;
   /** ห้องของ match จากแพลตฟอร์ม: ถูกเรียกครั้งเดียวเมื่อจบ (อันดับเฉพาะผู้เล่นใน roster) */
@@ -83,6 +88,8 @@ export class Room {
   private turnAt = 0; // เวลาที่ผู้ถึงตาต้องตัดสินใจก่อน (ms ตาม clock)
   private gameAt = 0; // เวลาที่เกมเริ่ม (ms ตาม clock)
   private botMem: BotMemory = newBotMemory();
+  /** หน้าเลือกลูกเต๋า (null = ไม่ได้อยู่ช่วงเลือก). locked = ทุกที่นั่งได้ลูกเต๋าแล้ว กำลังโชว์ผลก่อนเริ่มเกมที่ endsAt */
+  private pick: { picks: Map<number, DiceId>; endsAt: number; locked: boolean } | null = null;
   private readonly clock: () => number;
   private readonly env: RoomEnv;
 
@@ -312,24 +319,64 @@ export class Room {
   }
 
   // ---------- state transitions ----------
+  /** กดเริ่ม: เข้าหน้าเลือกลูกเต๋าก่อน (ครบทุกคนหรือหมดเวลา → เริ่มเกมจริง) */
   start(): void {
     if (this.state !== 'lobby' || this.count() !== MIN_PLAYERS) return;
     this.state = 'playing';
     this.stateAt = this.clock();
     if (this.match) this.match.startedAtMs = Date.now();
     this.result = null;
+    for (const s of this.occupied()) {
+      s.afk = 0;
+      s.autoTurn = -1;
+    }
+    const sec = this.env.pickSec ?? PICK_SEC;
+    this.pick = { picks: new Map(), endsAt: this.clock() + sec * 1000, locked: false };
+    if (sec <= 0) return this.lockPicks();
+    this.broadcast();
+  }
+
+  /** เลือกลูกเต๋า: เลือกก่อนได้ก่อน เปลี่ยนไม่ได้ ซ้ำกับคนอื่นไม่ได้. ทุกคนจริงที่ยังต่ออยู่เลือกครบ = ล็อกทันที */
+  pickDice(seat: Seat, dice: DiceId): string | null {
+    const pk = this.pick;
+    if (this.state !== 'playing' || !pk || pk.locked) return 'Not picking now';
+    if (pk.picks.has(seat.id)) return 'You already picked';
+    if ([...pk.picks.values()].includes(dice)) return 'Dice already taken';
+    pk.picks.set(seat.id, dice);
+    if (this.humans().filter((s) => s.conn !== null).every((s) => pk.picks.has(s.id))) this.lockPicks();
+    else this.broadcast();
+    return null;
+  }
+
+  /** ที่นั่งที่ยังไม่เลือก (บอท / คนที่ไม่ทัน / หลุด) ถูกสุ่มจากลูกเต๋าที่เหลือ แล้วโชว์ผลสั้น ๆ ก่อนเริ่มเกม */
+  private lockPicks(): void {
+    const pk = this.pick;
+    if (!pk || pk.locked) return;
+    const free = DICE_IDS.filter((d) => ![...pk.picks.values()].includes(d));
+    for (const seat of this.occupied()) {
+      if (pk.picks.has(seat.id)) continue;
+      pk.picks.set(seat.id, free.splice(this.rng.int(free.length), 1)[0] as DiceId);
+    }
+    pk.locked = true;
+    if ((this.env.pickSec ?? PICK_SEC) <= 0) return this.beginGame();
+    pk.endsAt = this.clock() + PICK_REVEAL_MS;
+    this.broadcast();
+  }
+
+  /** เริ่มเกมจริงด้วยลูกเต๋าที่ทุกที่นั่งได้ */
+  private beginGame(): void {
+    const pk = this.pick;
+    if (!pk) return;
+    this.pick = null;
     this.game = createGame(
       this.occupied().map((s) => s.id),
       this.rng,
+      Object.fromEntries(pk.picks),
     );
     this.botAt = this.clock() + BOT_DELAY_MS;
     this.turnAt = this.clock() + TURN_SEC * 1000;
     this.gameAt = this.clock();
     this.botMem = newBotMemory();
-    for (const s of this.occupied()) {
-      s.afk = 0;
-      s.autoTurn = -1;
-    }
     this.broadcast();
     this.sendGameToAll([]);
   }
@@ -338,6 +385,7 @@ export class Room {
   finish(): void {
     if (this.state !== 'playing') return;
     this.state = 'ended';
+    this.pick = null;
     this.stateAt = this.clock();
     if (this.game) {
       this.result = standings(this.game);
@@ -418,7 +466,7 @@ export class Room {
     } else if (now < this.botAt) {
       return;
     }
-    let r = applyAction(this.game, chooseAction(this.game, seat.id, this.botMem), this.rng);
+    let r = applyAction(this.game, chooseAction(this.game, seat.id, this.botMem, seat.bot), this.rng); // AFK (คนจริง) ไม่ใช้สกิลแทนเจ้าของ
     if (!r.ok) r = applyAction(this.game, { t: 'forfeit', by: seat.id }, this.rng); // กันเกมค้างถ้าบอทเลือกพลาด
     if (r.ok) this.commit(r.state, r.events);
     else this.botAt = now + BOT_DELAY_MS;
@@ -443,6 +491,7 @@ export class Room {
     }
     this.state = 'lobby';
     this.stateAt = this.clock();
+    this.pick = null;
     this.game = null;
     this.result = null;
     this.changed();
@@ -481,6 +530,14 @@ export class Room {
       return this.close('result timeout');
     } else if (this.state === 'playing') {
       // ไม่เหลือคนจริงที่ยังอยู่ในเกม (ล้มละลาย/ออก/หมดเวลาจนบอทรับที่นั่ง) → ตัดสินอันดับตอนนี้เลย ไม่ต้องรอบอทเล่นกันเอง
+      if (this.pick) {
+        // ช่วงเลือกลูกเต๋า: หมดเวลา → สุ่มให้ที่เหลือ; โชว์ผลครบกำหนด → เริ่มเกม
+        if (now >= this.pick.endsAt) {
+          if (this.pick.locked) return this.beginGame();
+          this.lockPicks();
+        }
+        return;
+      }
       if (this.noHumanAlive()) return this.finish();
       this.runBot(now);
       if (this.closed) return;
@@ -565,7 +622,10 @@ export class Room {
       opts: { ...this.opts },
       startsIn: -1,
       ...(this.match ? { match: true } : {}),
-      ...(this.state === 'playing' ? { elapsedMs: Math.max(0, this.clock() - this.gameAt) } : {}),
+      ...(this.state === 'playing' && !this.pick ? { elapsedMs: Math.max(0, this.clock() - this.gameAt) } : {}),
+      ...(this.pick
+        ? { pick: { picks: Object.fromEntries(this.pick.picks), endsInMs: Math.max(0, this.pick.endsAt - this.clock()), locked: this.pick.locked } }
+        : {}),
     };
     for (const s of this.occupied()) s.conn?.send(msg);
   }

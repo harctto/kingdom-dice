@@ -109,6 +109,16 @@ const kinds = room!.players.map((p) => (p.bot ? 'bot' : 'human'));
 if (kinds.join() !== 'human,human,bot,bot') fail(`seats should be 2 humans then 2 bots, got ${kinds.join()}`);
 console.log('started by itself with', room!.players.map((p) => p.name).join(', '));
 
+// 2b) หน้าเลือกลูกเต๋า: คนจริงทั้งสองเลือก → บอทสุ่มส่วนที่เหลือ → โชว์ผลสั้น ๆ แล้วเริ่มเกม
+if (!room?.pick) fail('the dice pick screen should be open after the match starts');
+alice.ws.send(JSON.stringify({ t: 'pickDice', dice: 'golden' } satisfies ClientMsg));
+bob.ws.send(JSON.stringify({ t: 'pickDice', dice: 'twin' } satisfies ClientMsg));
+await wait(3500);
+if (!last(alice, 'game')) fail('the game should start after the dice pick');
+const dicePicked = last(alice, 'game')!.state.players.map((p) => p.dice);
+if (new Set(dicePicked).size !== 4) fail(`every seat should hold a different dice, got ${dicePicked.join()}`);
+console.log('dice picked:', dicePicked.join(', '));
+
 // 3) เปิดลิงก์ซ้ำ (แท็บที่สอง) → ที่นั่งเดิม แท็บเก่าถูกปิด
 const alice2 = await connect('tok-alice');
 await wait(600);

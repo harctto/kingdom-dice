@@ -1,5 +1,6 @@
 import type { ClientMsg, GameActionMsg, JoinMode, RoomOpts } from '../shared/protocol.ts';
-import type { TradeSide } from '../shared/types.ts';
+import { DICE_IDS } from '../shared/dice.ts';
+import type { DiceId, TradeSide } from '../shared/types.ts';
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
@@ -47,6 +48,9 @@ function parseAction(a: unknown): GameActionMsg | null {
     case 'mortgage':
     case 'unmortgage':
       return SQUARE(a.square) ? { t: a.t, square: a.square } : null;
+    case 'useSkill':
+      if (a.target === undefined) return { t: 'useSkill' };
+      return isInt(a.target) && a.target >= 0 && a.target < 16 ? { t: 'useSkill', target: a.target } : null;
     case 'propose': {
       const give = parseSide(a.give);
       const get = parseSide(a.get);
@@ -102,6 +106,8 @@ export function parseClientMsg(raw: string): ClientMsg | null {
       const a = parseAction(m.a);
       return a ? { t: 'act', a } : null;
     }
+    case 'pickDice':
+      return typeof m.dice === 'string' && (DICE_IDS as readonly string[]).includes(m.dice) ? { t: 'pickDice', dice: m.dice as DiceId } : null;
     case 'leave':
       return { t: 'leave' };
     case 'rematch':

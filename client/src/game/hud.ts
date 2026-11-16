@@ -1,10 +1,12 @@
 import { SQUARES, groupSquares, square } from '../../../shared/board.ts';
 import type { GameActionMsg, PlayerInfo, RoomState } from '../../../shared/protocol.ts';
-import { JAIL_FINE, buildBlocker, buyoutPrice, netWorth, standings, unmortgageCost, whoActs } from '../../../shared/rules.ts';
-import type { GameState, TradeSide } from '../../../shared/types.ts';
+import { DICE } from '../../../shared/dice.ts';
+import { buildBlocker, buildCost, buyPrice, buyoutPrice, jailFine, netWorth, sellValue, skillBlocker, skillTargets, standings, unmortgageCost, whoActs } from '../../../shared/rules.ts';
+import type { DiceId, EventId, GameState, TradeSide } from '../../../shared/types.ts';
 import { h, toast } from '../dom.ts';
 import { sfx } from '../audio.ts';
 import { LANGS, getLang, onLang, setLang, sqName, t } from '../i18n.ts';
+import { DICE_EMOJI } from './diceUi.ts';
 import { EMBLEM, icon, type IconName } from './icons.ts';
 import { GROUP_COLORS, seatStyle } from './layout.ts';
 
@@ -24,6 +26,12 @@ export interface HudOptions {
 }
 
 const money = (n: number) => `$${n}`;
+
+const HIDE_DOCK = new Set(['roll', 'payJail', 'useJailCard', 'buy', 'decline', 'auction', 'bid', 'pass', 'payRent', 'payDebt', 'endTurn', 'bankrupt', 'acceptTrade', 'rejectTrade', 'cancelTrade', 'useSkill']);
+
+/** ไอคอนสกิล (ปุ่มในแผงล่าง) และอีโมจิประจำอีเวนต์/สกิล (ป้ายบนแบนเนอร์ / ชิปอีเวนต์) */
+const DICE_ICON: Partial<Record<DiceId, IconName>> = { twin: 'dice', loaded: 'dice', shield: 'shield', thief: 'bag', frost: 'chain', swap: 'swap' };
+export const EVENT_EMOJI: Record<EventId, string> = { festival: '🎉', boom: '📈', drought: '🌵', bandits: '🏴‍☠️' };
 
 const AUTO_KEY = 'kingdom.autoRoll';
 function readAuto(): boolean {
@@ -56,6 +64,9 @@ export class Hud {
   private ping = h('div', { class: 'ping' });
   private timerEl = h('div', { class: 'turn-timer' });
   private clockEl = h('div', { class: 'game-clock' });
+  private chipEl = h('div', { class: 'round-chip' });
+  /** กำลังเลือกตัวเลือกของลูกเต๋าที่กดใช้ (แผงล่างแสดงรายชื่อผู้เล่น / ปุ่มแต้ม 1-6) */
+  private skillPick: 'player' | 'value' | null = null;
   private clockStart: number | null = null;
   private autoRoll = readAuto();
   private autoKey = '';
@@ -69,6 +80,7 @@ export class Hud {
   private panel: Panel = { t: 'none' };
   private draft = { to: -1, giveCash: 0, getCash: 0, give: new Set<number>(), get: new Set<number>() };
   private bidText = '';
+  private bidKey = '';
   private offLang: () => void;
   private offSound: () => void;
   private pingTimer = 0;
@@ -125,7 +137,7 @@ export class Hud {
       tool('t-gear', () => t('modal.menu'), () => this.open({ t: 'menu' })),
     );
     const chron = h('div', { class: 'chron' }, h('div', { class: 'chron-sign' }, this.chronTitle), h('div', { class: 'chron-scroll' }, this.logBody));
-    this.el = h('div', { class: 'hud' }, this.banners, tools, chron, this.turnBanner, this.placePop, this.dicePop, this.cardPop, this.dock, this.timerEl, this.clockEl, this.ping, this.tip, this.modal);
+    this.el = h('div', { class: 'hud' }, this.banners, tools, chron, this.turnBanner, this.placePop, this.dicePop, this.cardPop, this.dock, this.timerEl, this.clockEl, this.chipEl, this.ping, this.tip, this.modal);
     this.offLang = onLang(() => {
       this.syncAutoBtn();
       this.render();
@@ -158,6 +170,7 @@ export class Hud {
 
   update(state: GameState): void {
     this.state = state;
+    this.dock.classList.remove('wait');
     this.render();
   }
 
@@ -181,7 +194,16 @@ export class Hud {
 
   /** ผลทอยเต๋าเด้งกลางจอ */
   showDice(a: number, b: number): void {
-    this.dicePop.replaceChildren(h('span', { class: 'die' }, String(a)), h('span', { class: 'op' }, '+'), h('span', { class: 'die' }, String(b)), h('span', { class: 'op' }, '='), h('b', { class: 'sum' }, String(a + b)));
+    const dbl = a === b;
+    const sparks = dbl
+      ? Array.from({ length: 22 }, (_, i) => {
+          const ang = (i / 22) * Math.PI * 2;
+          const d = 120 + (i % 3) * 50;
+          return h('i', { class: 'spark', style: `--dx:${Math.round(Math.cos(ang) * d)}px;--dy:${Math.round(Math.sin(ang) * d)}px;--h:${(i * 37) % 60 + 20}` });
+        })
+      : [];
+    this.dicePop.classList.toggle('double', dbl);
+    this.dicePop.replaceChildren(h('span', { class: 'die' }, String(a)), h('span', { class: 'op' }, '+'), h('span', { class: 'die' }, String(b)), h('span', { class: 'op' }, '='), h('b', { class: 'sum' }, String(a + b)), ...(dbl ? [h('span', { class: 'dbl-label' }, t('hud.doubles'))] : []), ...sparks);
     this.restart(this.dicePop);
   }
 
@@ -276,7 +298,14 @@ export class Hud {
   }
   private close = () => this.open({ t: 'none' });
   private act(a: GameActionMsg): void {
+    // action ที่เปลี่ยนจังหวะเกม: ซ่อนแผงปุ่มทันที (กันกดซ้ำระหว่างรอแอนิเมชัน) จนกว่าจะได้ state ใหม่
+    if (HIDE_DOCK.has(a.t)) this.dock.classList.add('wait');
     this.o.send(a);
+  }
+
+  /** server ปฏิเสธ action: เอาแผงปุ่มกลับมา */
+  unlockDock(): void {
+    this.dock.classList.remove('wait');
   }
   private btn(label: string, onClick: () => void, cls = '', disabled = false): HTMLButtonElement {
     const b = h('button', { type: 'button', class: cls, disabled }, label);
@@ -306,9 +335,29 @@ export class Hud {
     this.chronTitle.textContent = t('hud.chronicles');
     this.updatePing();
     if (!s) return;
+    this.renderChip(s);
     this.renderBanners(s);
     this.renderDock(s);
     this.renderModal(s);
+  }
+
+  /** ชิปบอกรอบที่เท่าไร + อีเวนต์ที่กำลังมีผล (วาดจาก state เสมอ เพื่อให้ reload กลางเกมแล้วยังเห็น) */
+  private renderChip(s: GameState): void {
+    if (s.phase.t === 'over') {
+      this.chipEl.classList.remove('show');
+      return;
+    }
+    const ev = s.event;
+    const kids: (Node | string)[] = [h('span', { class: 'rc-round' }, t('hud.round', { n: s.round }))];
+    if (ev) {
+      const name = t(`event.${ev.id}.name`);
+      const desc = t(`event.${ev.id}.desc`, { group: ev.group ? t(`group.${ev.group}`) : '' });
+      // การ์ดคำอธิบาย: โชว์เมื่อชี้ (hover) / โฟกัส / แตะบนมือถือ — ไม่ใช้ title เพราะช้าและมือถือไม่เห็น
+      const tip = h('div', { class: 'rc-tip', role: 'tooltip' }, h('b', {}, `${EVENT_EMOJI[ev.id]} ${name}`), h('span', {}, desc));
+      kids.push(h('span', { class: `rc-event e-${ev.id}`, tabindex: '0' }, `${EVENT_EMOJI[ev.id]} ${t('event.chip', { name, n: Math.max(1, ev.until - s.round + 1) })}`, tip));
+    }
+    this.chipEl.replaceChildren(...kids);
+    this.chipEl.classList.add('show');
   }
 
   private renderBanners(s: GameState): void {
@@ -323,7 +372,9 @@ export class Hud {
         const rank = rankOf.get(p.id) ?? 4;
         const rankTip = `${t('hud.rank', { n: rank })} · ${t('hud.worth', { amt: money(netWorth(s, p.id)) })}`;
         const nm = `${info?.name ?? t('hud.player', { n: p.id + 1 })}${p.id === this.o.me ? ` ${t('hud.you')}` : ''}${info?.bot ? ' 🤖' : ''}`;
-        const tags = p.bankrupt ? t('hud.bankrupt') : [p.inJail ? t('hud.jail') : '', info && !info.connected ? t('hud.offline') : ''].filter(Boolean).join(' · ');
+        const tags = p.bankrupt ? t('hud.bankrupt') : [p.inJail ? t('hud.jail') : '', p.frozen ? t('hud.frozen') : '', info && !info.connected ? t('hud.offline') : ''].filter(Boolean).join(' · ');
+        const diceName = p.dice ? t(`dice.${p.dice}.name`) : '';
+        const diceTip = p.dice ? `${DICE[p.dice].kind === 'active' ? (p.cooldown > 0 ? t('hud.diceCd', { dice: diceName, n: p.cooldown }) : t('hud.diceReady', { dice: diceName })) : diceName}: ${t(`dice.${p.dice}.desc`)}` : '';
         // ธงด้านซ้ายเป็นรูปจาก reference; กล่องด้านขวาสร้างด้วย CSS เอง (จัดกึ่งกลางด้วย flex ตรงทุกขนาด)
         const b = h(
           'button',
@@ -332,7 +383,7 @@ export class Hud {
           h(
             'span',
             { class: 'pb-box' },
-            h('span', { class: 'pb-name' }, h('span', {}, nm), tags ? h('small', {}, tags) : null),
+            h('span', { class: 'pb-name' }, h('span', {}, p.bankrupt || !p.dice ? null : h('i', { class: `pb-skill${p.cooldown > 0 ? ' used' : ''}`, title: diceTip }, DICE_EMOJI[p.dice], p.cooldown > 0 ? h('b', { class: 'pb-cd' }, String(p.cooldown)) : null), p.bankrupt || !p.dice ? null : ' ', nm), tags ? h('small', {}, tags) : null),
             h('span', { class: `pb-rank r${rank}` }, p.bankrupt ? '✕' : String(rank)),
             h(
               'span',
@@ -384,11 +435,35 @@ export class Hud {
       return put();
     }
 
+    if (this.skillPick && mine?.dice) {
+      const usable = skillBlocker(s, me) === null;
+      const dname = t(`dice.${mine.dice}.name`);
+      const done = (target: number) => {
+        this.skillPick = null;
+        this.act({ t: 'useSkill', target });
+      };
+      if (usable && this.skillPick === 'value') {
+        kids.push(h('div', { class: 'dock-note' }, t('hud.valuePick')));
+        for (let v = 1; v <= 6; v++) kids.push(this.btn(String(v), () => done(v), 'chipbtn die-pick'));
+        kids.push(this.plank(t('modal.close'), () => ((this.skillPick = null), this.render()), { icon: 'close' }));
+        return put();
+      }
+      const targets = usable && this.skillPick === 'player' ? skillTargets(s, me) : [];
+      if (targets.length) {
+        kids.push(h('div', { class: 'dock-note' }, t('hud.skillPick', { skill: dname })));
+        for (const id of targets) kids.push(this.plank(this.name(id), () => done(id), { variant: 'iron' }));
+        kids.push(this.plank(t('modal.close'), () => ((this.skillPick = null), this.render()), { icon: 'close' }));
+        return put();
+      }
+      this.skillPick = null;
+    }
+
     switch (ph.t) {
       case 'rent': {
         kids.push(this.propertyCard(ph.square));
         kids.push(h('div', { class: 'dock-note bad' }, t('hud.rentDue', { amt: money(ph.amount), name: this.name(ph.owner) })));
         kids.push(this.plank(t('hud.payRent', { amt: money(ph.amount) }), () => this.act({ t: 'payRent' }), { seal: true, big: true, icon: 'coin' }));
+        kids.push(this.skillBtn(s));
         const offer = this.offerRow(s, ph.square);
         if (offer) kids.push(offer);
         break;
@@ -396,17 +471,18 @@ export class Hud {
       case 'roll':
         if (cur.inJail) {
           kids.push(h('div', { class: 'dock-note' }, t('hud.inJail', { n: cur.jailTurns + 1 })));
-          kids.push(this.plank(t('hud.payFine', { amt: money(JAIL_FINE) }), () => this.act({ t: 'payJail' }), { icon: 'coin', disabled: cur.cash < JAIL_FINE }));
+          kids.push(this.plank(t('hud.payFine', { amt: money(jailFine(s, cur.id)) }), () => this.act({ t: 'payJail' }), { icon: 'coin', disabled: cur.cash < jailFine(s, cur.id) }));
           if (cur.jailCards.length) kids.push(this.plank(t('hud.useCard'), () => this.act({ t: 'useJailCard' }), { variant: 'scroll' }));
         }
         kids.push(this.plank(t('hud.roll'), () => this.act({ t: 'roll' }), { seal: true, big: true, icon: 'dice' }));
         if (this.autoRoll && !cur.inJail) this.scheduleAutoRoll(s);
         kids.push(this.upgradeBtn(s, cur));
+        kids.push(this.skillBtn(s));
         kids.push(this.plank(t('hud.properties'), () => this.open({ t: 'props', who: me }), { variant: 'scroll' }), this.plank(t('hud.trade'), () => this.open({ t: 'trade' }), { variant: 'iron', icon: 'swap' }));
         break;
       case 'buy': {
         const sq = square(ph.square);
-        const price = sq.price as number;
+        const price = buyPrice(s, me, ph.square);
         const afford = cur.cash >= price;
         kids.push(this.propertyCard(ph.square));
         if (!afford) kids.push(h('div', { class: 'dock-note bad' }, t('hud.cantAfford', { place: sqName(ph.square), amt: money(price) })));
@@ -419,8 +495,23 @@ export class Hud {
         kids.push(this.propertyCard(ph.square));
         kids.push(h('div', { class: 'dock-note' }, ph.bidder === null ? t('hud.noBids') : t('hud.highest', { amt: money(ph.bid), name: this.name(ph.bidder) })));
         const quick = [10, 50, 100].map((inc) => this.btn(money(ph.bid + inc), () => this.act({ t: 'bid', amount: ph.bid + inc }), 'chipbtn', ph.bid + inc > (mine?.cash ?? 0)));
-        const input = h('input', { type: 'text', inputmode: 'numeric', class: 'bid-input', placeholder: t('hud.bidPh'), value: this.bidText, 'aria-label': t('hud.bid') });
-        input.addEventListener('input', () => (this.bidText = input.value.replace(/[^0-9]/g, '')));
+        // ช่องกรอกขึ้นราคาล่าสุด + 10 ให้เลย (รีเซ็ตทุกครั้งที่ราคาประมูลเปลี่ยน)
+        const key = `${ph.square}:${ph.bid}`;
+        if (this.bidKey !== key) {
+          this.bidKey = key;
+          this.bidText = String(ph.bid + 10);
+        }
+        const input = h('input', { type: 'text', inputmode: 'numeric', pattern: '[0-9]*', autocomplete: 'off', class: 'bid-input', placeholder: t('hud.bidPh'), value: this.bidText, 'aria-label': t('hud.bid') }) as HTMLInputElement;
+        // ตัวเลขจำนวนเต็มเท่านั้น (ไม่มีทศนิยม/ตัวอักษร/เครื่องหมาย)
+        input.addEventListener('beforeinput', (e) => {
+          const ie = e as InputEvent;
+          if (ie.data && /\D/.test(ie.data)) e.preventDefault();
+        });
+        input.addEventListener('input', () => {
+          const clean = input.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+          if (clean !== input.value) input.value = clean;
+          this.bidText = clean;
+        });
         kids.push(h('div', { class: 'row wrap center' }, ...quick, input, this.plank(t('hud.bid'), () => this.act({ t: 'bid', amount: Number(this.bidText) }), { seal: true, icon: 'gavel' }), this.plank(t('hud.pass'), () => this.act({ t: 'pass' }), { icon: 'close' })));
         break;
       }
@@ -435,10 +526,28 @@ export class Hud {
       case 'end':
         kids.push(this.plank(t('hud.endTurn'), () => this.act({ t: 'endTurn' }), { seal: true, big: true, icon: 'next' }));
         kids.push(this.upgradeBtn(s, cur));
+        kids.push(this.skillBtn(s));
         kids.push(this.plank(t('hud.properties'), () => this.open({ t: 'props', who: me }), { variant: 'scroll' }), this.plank(t('hud.trade'), () => this.open({ t: 'trade' }), { variant: 'iron', icon: 'swap' }));
         break;
     }
     put();
+  }
+
+  /** ปุ่มสกิลฮีโร่ของเรา (null = ใช้ไม่ได้ตอนนี้ / ใช้ไปแล้ว). สกิลที่ต้องมีเป้าหมายจะเปิดรายชื่อผู้เล่นให้เลือกก่อน */
+  private skillBtn(s: GameState): HTMLElement | null {
+    const mine = s.players.find((p) => p.id === this.o.me);
+    if (!mine?.dice || skillBlocker(s, mine.id) !== null) return null;
+    const arg = DICE[mine.dice].arg;
+    const b = this.plank(t(`dice.${mine.dice}.name`), () => {
+      if (arg === 'none') this.act({ t: 'useSkill' });
+      else {
+        this.skillPick = arg;
+        this.render();
+      }
+    }, { variant: 'iron', ...(DICE_ICON[mine.dice] ? { icon: DICE_ICON[mine.dice] as IconName } : {}) });
+    b.title = t(`dice.${mine.dice}.desc`);
+    b.classList.add('skill-btn');
+    return b;
   }
 
   private propertyCard(i: number): HTMLElement {
@@ -532,8 +641,14 @@ export class Hud {
   private upgradeBtn(s: GameState, cur: GameState['players'][number]): HTMLElement | null {
     if (!s.moved) return null;
     const i = cur.pos;
-    if (s.props[i]!.owner === cur.id && buildBlocker(s, cur.id, i) === null) {
-      return this.plank(t('hud.upgrade', { amt: money(square(i).houseCost as number) }), () => this.act({ t: 'build', square: i }), { variant: 'shield', icon: 'coin' });
+    if (s.props[i]!.owner === cur.id) {
+      const why = buildBlocker(s, cur.id, i);
+      if (why === null) return this.plank(t('hud.upgrade', { amt: money(buildCost(s, cur.id, i)) }), () => this.act({ t: 'build', square: i }), { variant: 'shield', icon: 'coin' });
+      // ช่องของเราแต่ติดเงื่อนไข (จำนอง/เงินไม่พอ/ไม่เท่ากัน/โรงแรม/บ้านหมด): โชว์ปุ่มกดไม่ได้พร้อมเหตุผล ไม่ให้ปุ่มหายเงียบ ๆ
+      // (once = เพิ่งอัพเกรดไปแล้ว, set/land/color = ไม่เข้าข่าย → ไม่โชว์)
+      if (why === 'mortgaged' || why === 'even' || why === 'cash' || why === 'hotel' || why === 'supply') {
+        return h('div', { class: 'upg-blocked' }, this.plank(t('hud.upgrade', { amt: money(buildCost(s, cur.id, i)) }), () => {}, { variant: 'shield', icon: 'coin', disabled: true }), h('div', { class: 'dock-note bad' }, t(`props.why.${why}`)));
+      }
     }
     const anywhere = i === 0 && s.props.some((pr, k) => pr.owner === cur.id && buildBlocker(s, cur.id, k) === null);
     return anywhere ? this.plank(t('hud.upgradeAny'), () => this.open({ t: 'props', who: cur.id }), { variant: 'shield', icon: 'coin' }) : null;
@@ -604,7 +719,7 @@ export class Hud {
           else if (!canBuild) hint = 'props.why.phase';
           else if (why && why !== 'color') hint = `props.why.${why}`;
           acts.push(this.btn(t('props.build'), () => this.act({ t: 'build', square: i }), 'small', !canBuild || buildBlocker(s, me, i) !== null));
-          acts.push(this.btn(t('props.sell', { amt: money((sq.houseCost as number) / 2) }), () => this.act({ t: 'sellHouse', square: i }), 'small', !canCash || pr.houses === 0));
+          acts.push(this.btn(t('props.sell', { amt: money(sellValue(s, i)) }), () => this.act({ t: 'sellHouse', square: i }), 'small', !canCash || pr.houses === 0));
         }
         acts.push(pr.mortgaged ? this.btn(t('props.unmortgage', { amt: money(unmortgageCost(i)) }), () => this.act({ t: 'unmortgage', square: i }), 'small', !canBuild || p.cash < unmortgageCost(i)) : this.btn(t('props.mortgage', { amt: money(sq.mortgage as number) }), () => this.act({ t: 'mortgage', square: i }), 'small', !canCash || groupSquares(sq.group!).some((g) => s.props[g]!.houses > 0)));
       }

@@ -29,6 +29,20 @@ export interface Square {
 
 export type DeckName = 'chance' | 'chest';
 
+/** ลูกเต๋า 12 แบบที่ผู้เล่นเลือกก่อนเริ่มเกม (ความสามารถอยู่ใน dice.ts): ติดตัว = golden/luckySeven/merchant/builder/key/tycoon, กดใช้ = twin/loaded/shield/thief/frost/swap */
+export type DiceId = 'golden' | 'luckySeven' | 'merchant' | 'builder' | 'key' | 'tycoon' | 'twin' | 'loaded' | 'shield' | 'thief' | 'frost' | 'swap';
+
+/** อีเวนต์ประจำรอบ (ทุก ๆ EVENT_EVERY รอบ): festival = เงินเดือน Go ×2, boom = ค่าเช่า +50%, drought = ชุดสีที่สุ่มได้ไม่เก็บค่าเช่า, bandits = โจรปล้นคนที่มีเงินสดมากสุด */
+export type EventId = 'festival' | 'boom' | 'drought' | 'bandits';
+
+export interface RoundEvent {
+  id: EventId;
+  /** มีผลถึงรอบนี้ (รวมรอบนี้) */
+  until: number;
+  /** drought: ชุดสีที่ไม่เก็บค่าเช่า */
+  group?: Group;
+}
+
 export interface PlayerState {
   /** id ที่นั่งจาก server (ไม่จำเป็นต้องต่อเนื่อง) */
   id: number;
@@ -39,6 +53,12 @@ export interface PlayerState {
   /** ใบ Get Out of Jail Free ที่ถืออยู่ (จำว่ามาจากสำรับไหนเพื่อคืนถูกกอง) */
   jailCards: DeckName[];
   bankrupt: boolean;
+  /** ลูกเต๋าที่เลือก (null = ไม่มีความสามารถ: ใช้ในเทสต์) */
+  dice: DiceId | null;
+  /** ลูกเต๋าแบบกดใช้: จำนวนตาของตัวเองที่ต้องรอก่อนใช้ได้อีก (0 = ใช้ได้) */
+  cooldown: number;
+  /** ถูก frost: ข้ามตาถัดไปของตัวเอง */
+  frozen: boolean;
 }
 
 export interface PropState {
@@ -99,6 +119,10 @@ export interface GameState {
   /** ลำดับล้มละลาย (คนแรกที่ตกรอบอยู่หน้า) */
   eliminated: number[];
   turn: number;
+  /** รอบที่ (เริ่ม 1): เพิ่มทุกครั้งที่ลำดับตาวนกลับไปต้นโต๊ะ */
+  round: number;
+  /** อีเวนต์ที่กำลังมีผล (null = ไม่มี) */
+  event: RoundEvent | null;
   winner: number | null;
 }
 
@@ -124,9 +148,11 @@ export type Action =
   | { t: 'acceptTrade'; by: number }
   | { t: 'rejectTrade'; by: number }
   | { t: 'cancelTrade'; by: number }
-  | { t: 'forfeit'; by: number };
+  | { t: 'forfeit'; by: number }
+  /** กดใช้ความสามารถของลูกเต๋า: thief/frost/swap ต้องระบุ target = id ผู้เล่น, loaded ต้องระบุ target = แต้ม 1-6 */
+  | { t: 'useSkill'; by: number; target?: number };
 
-export type PayReason = 'rent' | 'tax' | 'card' | 'fine' | 'debt' | 'fee';
+export type PayReason = 'rent' | 'tax' | 'card' | 'fine' | 'debt' | 'fee' | 'event' | 'skill';
 
 export type GameEvent =
   | { t: 'roll'; player: number; dice: [number, number] }
@@ -151,6 +177,16 @@ export type GameEvent =
   | { t: 'tradeEnded'; from: number; to: number; why: 'rejected' | 'cancelled' | 'void' }
   | { t: 'bankrupt'; player: number; to: number | null }
   | { t: 'turn'; player: number }
+  | { t: 'round'; n: number }
+  | { t: 'roundEvent'; id: EventId; until: number; group?: Group }
+  | { t: 'roundEventEnd'; id: EventId }
+  /** กดใช้ความสามารถ (target = id ผู้เล่นเป้าหมาย หรือแต้มที่เลือกถ้าเป็น loaded) */
+  | { t: 'skill'; player: number; dice: DiceId; target?: number }
+  /** ลูกเต๋าติดตัวให้เงินจากธนาคาร (luckySeven) */
+  | { t: 'perk'; player: number; dice: DiceId; amount: number }
+  /** swap: a ย้ายไป posA, b ย้ายไป posB */
+  | { t: 'swap'; a: number; b: number; posA: number; posB: number }
+  | { t: 'skip'; player: number }
   | { t: 'gameOver'; winner: number | null };
 
 export type ApplyResult = { ok: true; state: GameState; events: GameEvent[] } | { ok: false; error: string };

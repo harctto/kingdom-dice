@@ -11,11 +11,13 @@ import './medieval.css';
 import './hud.css';
 import './hud-img.css';
 import './banner.css';
+import './pick.css';
 import type { PlayerInfo, ServerMsg } from '../../shared/protocol.ts';
 import type { GameEvent, GameState } from '../../shared/types.ts';
 import { mount, toast } from './dom.ts';
 import { renderLobby, renderMatchLobby, renderMenu, type RoomView } from './lobby.ts';
 import { Net } from './net.ts';
+import { renderPick } from './pick.ts';
 import { h } from './dom.ts';
 import { sfx } from './audio.ts';
 import { onLang, t, tr } from './i18n.ts';
@@ -160,6 +162,12 @@ function render(): void {
     platformReady();
     return;
   }
+  // หน้าเลือกลูกเต๋า (หลังกดเริ่ม ก่อนมีเกม)
+  if (!gv && v.room.pick) {
+    mount(renderPick(v));
+    platformReady();
+    return;
+  }
   // playing / ended: หน้าเกมเป็นตัวจัดการเอง (ไม่ mount ซ้ำ)
   if (!gv) mount(h('main', { class: 'card' }, h('h2', {}, t('lobby.loadingTitle')), h('p', { class: 'sub' }, t('lobby.loadingSub'))));
 }
@@ -220,6 +228,7 @@ net.onMessage = (msg) => {
         return render();
       }
       if (resuming) return reset(); // ห้อง/ที่นั่งเดิมไม่อยู่แล้ว → กลับเมนูเงียบ ๆ
+      gv?.unlockDock();
       toast(tr(msg.msg));
       return;
   }

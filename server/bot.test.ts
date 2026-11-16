@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { applyAction, createGame, seededRng, standings, whoActs } from '../shared/rules.ts';
-import type { GameState } from '../shared/types.ts';
+import { DICE_IDS } from '../shared/dice.ts';
+import type { DiceId, GameState } from '../shared/types.ts';
 import { chooseAction, newBotMemory, tradeGain } from './bot.ts';
 
 function check(s: GameState): void {
@@ -17,12 +18,60 @@ function check(s: GameState): void {
 }
 
 describe('server bot', () => {
+  const base = () => {
+    const s = createGame([0, 1, 2, 3], seededRng(5));
+    s.players.sort((x, y) => x.id - y.id);
+    s.current = 0;
+    return s;
+  };
+  const me = (s: GameState) => s.players.find((p) => p.id === 0)!;
+
+  it('puts a square up for auction when it will not buy it (decline only skips)', () => {
+    const s = base();
+    me(s).cash = 120; // ซื้อช่องราคา 100 แล้วเงินเหลือน้อยกว่าสำรอง
+    me(s).pos = 6;
+    s.phase = { t: 'buy', square: 6 };
+    assert.equal(chooseAction(s, 0).t, 'auction');
+    me(s).cash = 5;
+    assert.equal(chooseAction(s, 0).t, 'decline');
+  });
+
+  it('in debt it mortgages a lone square before selling buildings (selling loses the square)', () => {
+    const s = base();
+    s.props[1]!.owner = 0;
+    s.props[3]!.owner = 0;
+    s.props[1]!.houses = 1;
+    s.props[3]!.houses = 1;
+    s.props[5]!.owner = 0; // รถไฟช่องเดี่ยว
+    me(s).cash = 0;
+    s.phase = { t: 'debt', creditor: null, amount: 500, resume: { t: 'after' } };
+    assert.deepEqual(chooseAction(s, 0), { t: 'mortgage', by: 0, square: 5 });
+    s.props[5]!.mortgaged = true; // ไม่เหลือช่องให้จำนอง → ขายสิ่งปลูกสร้าง
+    assert.equal(chooseAction(s, 0).t, 'sellHouse');
+  });
+
+  it('upgrades the full colour set first, and may pick any street after landing on Go', () => {
+    const s = base();
+    me(s).cash = 1000;
+    s.props[1]!.owner = 0;
+    s.props[3]!.owner = 0; // ชุดน้ำตาลครบ
+    s.props[16]!.owner = 0; // ส้มช่องเดี่ยว
+    s.phase = { t: 'end' };
+    s.moved = true;
+    me(s).pos = 0; // ลง Go พอดี: ช่องไหนก็อัพเกรดได้
+    const a = chooseAction(s, 0);
+    assert.equal(a.t, 'build');
+    assert.ok(a.t === 'build' && (a.square === 1 || a.square === 3), 'full set first');
+  });
+
   it('four bots play whole games: every chosen action is legal and some games end', () => {
     let finished = 0;
     const seeds = 25;
+    const skillsUsed = new Set<string>();
     for (let seed = 1; seed <= seeds; seed++) {
       const rng = seededRng(seed);
-      let s = createGame([0, 1, 2, 3], rng);
+      // ทุกเกมแจกลูกเต๋าต่างกันไป (วนให้ครบ 12 แบบ)
+      let s = createGame([0, 1, 2, 3], rng, Object.fromEntries([0, 1, 2, 3].map((i) => [i, DICE_IDS[(seed * 4 + i) % DICE_IDS.length]!])));
       const mem = newBotMemory();
       for (let step = 0; step < 8000 && s.phase.t !== 'over'; step++) {
         const who = whoActs(s)[0]!;
@@ -31,6 +80,7 @@ describe('server bot', () => {
         assert.ok(r.ok, `seed ${seed} step ${step}: ${JSON.stringify(a)} → ${r.ok ? '' : r.error}`);
         s = r.state;
         check(s);
+        for (const e of r.events) if (e.t === 'skill') skillsUsed.add(e.dice);
       }
       if (s.phase.t === 'over') {
         finished++;
@@ -42,6 +92,97 @@ describe('server bot', () => {
     }
     // ที่รับประกัน = ทุก action (รวมเสนอ/ตอบเทรด) ถูกกติกา และบางเกมจบได้จริง
     assert.ok(finished >= 5, `only ${finished}/${seeds} games finished`);
+    assert.ok(skillsUsed.size >= 4, `bots only used ${[...skillsUsed].join(',')}`);
+  });
+
+  describe('dice abilities', () => {
+    const pl = (s: GameState, id: number) => s.players.find((p) => p.id === id)!;
+    const give = (s: GameState, id: number, dice: DiceId) => void (pl(s, id).dice = dice);
+
+    it('shield: shields a big rent but pays a small one, and only while it is ready', () => {
+      const s = base();
+      give(s, 0, 'shield');
+      s.props[39]!.owner = 1;
+      s.phase = { t: 'rent', square: 39, owner: 1, amount: 100 };
+      assert.deepEqual(chooseAction(s, 0), { t: 'useSkill', by: 0 });
+      s.phase = { t: 'rent', square: 39, owner: 1, amount: 40 };
+      assert.equal(chooseAction(s, 0).t, 'payRent');
+      pl(s, 0).cooldown = 3;
+      s.phase = { t: 'rent', square: 39, owner: 1, amount: 500 };
+      assert.equal(chooseAction(s, 0).t, 'payRent', 'recharging');
+    });
+
+    it("an AFK human's turn never spends the saved ability", () => {
+      const s = base();
+      give(s, 0, 'shield');
+      s.phase = { t: 'rent', square: 39, owner: 1, amount: 500 };
+      assert.deepEqual(chooseAction(s, 0, newBotMemory(), true), { t: 'useSkill', by: 0 });
+      assert.equal(chooseAction(s, 0, newBotMemory(), false).t, 'payRent');
+      give(s, 3, 'thief');
+      s.phase = { t: 'end' };
+      s.current = 3;
+      pl(s, 1).cash = 900;
+      assert.equal(chooseAction(s, 3, newBotMemory(), true).t, 'useSkill');
+      assert.equal(chooseAction(s, 3, newBotMemory(), false).t, 'endTurn');
+    });
+
+    it('thief robs the richest cash, frost freezes the wealthiest rival', () => {
+      const s = base();
+      s.phase = { t: 'end' };
+      give(s, 3, 'thief');
+      s.current = 3;
+      pl(s, 1).cash = 900;
+      pl(s, 0).cash = 200;
+      pl(s, 2).cash = 100;
+      assert.deepEqual(chooseAction(s, 3), { t: 'useSkill', by: 3, target: 1 });
+      give(s, 2, 'frost');
+      s.current = 2;
+      pl(s, 1).cash = 5000;
+      assert.deepEqual(chooseAction(s, 2), { t: 'useSkill', by: 2, target: 1 });
+    });
+
+    it('twin: rolls extra when rich or to leave jail; skips when poor', () => {
+      const s = base();
+      give(s, 0, 'twin');
+      assert.deepEqual(chooseAction(s, 0), { t: 'useSkill', by: 0 });
+      pl(s, 0).cash = 100;
+      assert.equal(chooseAction(s, 0).t, 'roll');
+      pl(s, 0).inJail = true;
+      assert.equal(chooseAction(s, 0).t, 'useSkill');
+    });
+
+    it("loaded picks a die value that lands on a free property; swap takes a rival's good square", () => {
+      const s = base();
+      give(s, 0, 'loaded');
+      pl(s, 0).pos = 1; // ลูกแรก 6 + ลูกที่สอง → ช่อง 8-13: ส่วนใหญ่เป็นที่ว่าง; แต้มต่ำชนช่องไพ่/ภาษี/ที่ของคนอื่น
+      for (const i of [3, 5]) s.props[i]!.owner = 1; // ช่อง 3, 5 เป็นของคนอื่น (ค่าเช่า)
+      const a = chooseAction(s, 0);
+      if (a.t === 'useSkill') assert.ok(a.target! >= 1 && a.target! <= 6);
+      assert.ok(a.t === 'useSkill' || a.t === 'roll');
+      const w = base();
+      give(w, 0, 'swap');
+      pl(w, 0).pos = 4; // ภาษี
+      pl(w, 1).pos = 6; // ที่ว่างที่ซื้อได้
+      assert.deepEqual(chooseAction(w, 0), { t: 'useSkill', by: 0, target: 1 });
+      pl(w, 0).cash = 100; // ซื้อไม่ไหว: ไม่คุ้มสลับ
+      assert.equal(chooseAction(w, 0).t, 'roll');
+    });
+
+    it("passive dice change the bot's prices: merchant buys cheaper, key always pays the free jail fine", () => {
+      const s = base();
+      give(s, 0, 'merchant');
+      pl(s, 0).cash = 175;
+      pl(s, 0).pos = 11;
+      s.phase = { t: 'buy', square: 11 }; // 140 → 120 (merchant); เหลือ 55 < สำรอง 100 → ประมูลแทน
+      assert.equal(chooseAction(s, 0).t, 'auction');
+      pl(s, 0).cash = 220; // 220 - 120 = 100 ≥ สำรอง (ถ้าไม่มีส่วนลด 220 - 140 = 80 < 100)
+      assert.equal(chooseAction(s, 0).t, 'buy');
+      const k = base();
+      give(k, 0, 'key');
+      pl(k, 0).inJail = true;
+      pl(k, 0).cash = 50;
+      assert.equal(chooseAction(k, 0).t, 'payJail');
+    });
   });
 
   it('rejects a trivial offer; the proposer cancels', () => {

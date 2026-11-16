@@ -1,6 +1,6 @@
 // type ของทุกข้อความ client ↔ server (discriminated union ด้วย `t`)
 
-import type { Action, GameEvent, GameState } from './types.ts';
+import type { Action, DiceId, GameEvent, GameState } from './types.ts';
 
 export type RoomState = 'lobby' | 'playing' | 'ended';
 
@@ -34,6 +34,8 @@ export type ClientMsg =
   | { t: 'leave' }
   | { t: 'rematch' }
   | { t: 'act'; a: GameActionMsg }
+  /** เลือกลูกเต๋าตอนหน้าเลือก (เลือกก่อนได้ก่อน เปลี่ยนไม่ได้) */
+  | { t: 'pickDice'; dice: DiceId }
   | { t: 'ping'; c: number }
   | { t: 'dev'; a: 'end' }; // ใช้ได้เฉพาะ --dev
 
@@ -49,6 +51,8 @@ export type ServerMsg =
       startsIn: number; // เก็บไว้ (-1 เสมอ: ไม่มีนับถอยหลังแล้ว เพราะต้องครบ 4 คน)
       match?: boolean; // ห้องของ match จากแพลตฟอร์ม (ไม่มีรหัสห้อง/ready/rematch)
       elapsedMs?: number; // เวลาที่เกมดำเนินมาแล้ว (ms) ตอนกำลังเล่น: ใช้โชว์นาฬิกาเวลาเกม
+      /** มีเฉพาะตอนหน้าเลือกลูกเต๋า (state = playing แต่ยังไม่มีเกม): picks = ที่นั่ง → ลูกเต๋าที่เลือกแล้ว, locked = ครบแล้วกำลังโชว์ผลก่อนเริ่ม */
+      pick?: { picks: Record<number, DiceId>; endsInMs: number; locked: boolean };
     }
   /** state เกมเต็ม (ซ่อนลำดับไพ่) + events ของ action ล่าสุดสำหรับแอนิเมชัน (ว่างตอน resume)
    *  turnMs = เวลาที่เหลือให้ผู้ที่ต้อง action (ไม่มี = บอทเล่นอยู่) */

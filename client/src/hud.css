@@ -174,3 +174,13 @@ h1 { font-size: 36px; }
   --display: 'Kanit', 'Sarabun', sans-serif;
 }
 :root[lang='th'] h1, :root[lang='th'] h2, :root[lang='th'] h3, :root[lang='th'] .pb-name, :root[lang='th'] .plank, :root[lang='th'] .place-name, :root[lang='th'] .turn-banner { letter-spacing: 0; text-transform: none; }
+
+/* ดับเบิ้ล: ลูกเต๋าเรืองทอง + ป้าย + ประกายกระจาย */
+.dice-pop.double .die { background: linear-gradient(#fff3b0, #f2c14e); border-color: #b8801a; box-shadow: 0 6px 0 #7a5412, 0 0 26px 8px #ffd75a, 0 12px 22px #000a; animation: dbl-pulse 0.5s ease-in-out 3; }
+.dice-pop.double .sum { color: #fff3b0; text-shadow: 0 6px 0 #7a4a08, 0 0 44px #ffb81a, 0 0 18px #fff; }
+.dice-pop .dbl-label { position: absolute; left: 50%; top: -52px; transform: translateX(-50%); padding: 2px 22px; border-radius: 8px; white-space: nowrap; font-family: var(--display); font-size: 30px; font-weight: 800; letter-spacing: 0.1em; color: #fff3b0; background: linear-gradient(#c4361f, #7a1a0c); border: 2px solid #ffd75a; text-shadow: 0 2px 0 #000; box-shadow: 0 0 24px #ff9d1a; animation: dbl-label 0.7s cubic-bezier(0.2, 1.6, 0.4, 1) both; }
+.dice-pop .spark { position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px; border-radius: 50%; background: hsl(calc(var(--h) * 1deg), 100%, 62%); box-shadow: 0 0 10px hsl(calc(var(--h) * 1deg), 100%, 60%); animation: spark-fly 1.1s ease-out both; }
+@keyframes dbl-pulse { 50% { transform: scale(1.18) rotate(-4deg); } }
+@keyframes dbl-label { from { transform: translateX(-50%) scale(0.2); opacity: 0; } to { transform: translateX(-50%) scale(1); opacity: 1; } }
+@keyframes spark-fly { from { transform: translate(0, 0) scale(1); opacity: 1; } to { transform: translate(var(--dx), var(--dy)) scale(0.2); opacity: 0; } }
+@media (max-width: 1000px) { .dice-pop .dbl-label { font-size: 22px; top: -40px; } }

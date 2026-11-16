@@ -68,7 +68,7 @@ function canvasTex(c: HTMLCanvasElement, repeat: number): THREE.CanvasTexture {
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(repeat, repeat);
-  t.anisotropy = 8;
+  t.anisotropy = 16;
   return t;
 }
 
@@ -77,96 +77,157 @@ function wrapped(size: number, draw: (dx: number, dy: number) => void): void {
   for (const dx of [-size, 0, size]) for (const dy of [-size, 0, size]) draw(dx, dy);
 }
 
-/** พื้นหญ้าเรียบ: เขียวหม่น มีหย่อมและเส้นหญ้า (ไม่มีลาย hex) */
+/** พื้นหญ้าเรียบ: เขียวหม่น มีหย่อมสีหลายชั้น เส้นหญ้า และดอกไม้เล็ก ๆ (texture 1024 เพื่อให้คมตอนซูมใกล้) */
 export function grassMaterial(repeat: number): THREE.MeshStandardMaterial {
-  const S = 512;
+  const S = 1024;
   const c = document.createElement('canvas');
   c.width = c.height = S;
   const x = c.getContext('2d')!;
   const r = lcg(7);
-  x.fillStyle = '#4a7432';
+  const base = x.createLinearGradient(0, 0, S, S);
+  base.addColorStop(0, '#4b7733');
+  base.addColorStop(1, '#436d2d');
+  x.fillStyle = base;
   x.fillRect(0, 0, S, S);
-  for (let i = 0; i < 220; i++) {
-    const px = r() * S;
-    const py = r() * S;
-    const rad = 16 + r() * 46;
-    const col = `rgba(${(38 + r() * 40) | 0},${(86 + r() * 46) | 0},${(28 + r() * 26) | 0},0.17)`;
-    wrapped(S, (dx, dy) => {
-      x.fillStyle = col;
-      x.beginPath();
-      x.arc(px + dx, py + dy, rad, 0, Math.PI * 2);
-      x.fill();
-    });
+  // หย่อมสีใหญ่ → กลาง → เล็ก ให้พื้นไม่แบน
+  for (const [count, minR, maxR, alpha] of [
+    [90, 70, 150, 0.1],
+    [320, 26, 80, 0.13],
+    [700, 8, 28, 0.12],
+  ] as const) {
+    for (let i = 0; i < count; i++) {
+      const px = r() * S;
+      const py = r() * S;
+      const rad = minR + r() * (maxR - minR);
+      const col = `rgba(${(36 + r() * 46) | 0},${(84 + r() * 52) | 0},${(26 + r() * 30) | 0},${alpha})`;
+      wrapped(S, (dx, dy) => {
+        x.fillStyle = col;
+        x.beginPath();
+        x.arc(px + dx, py + dy, rad, 0, Math.PI * 2);
+        x.fill();
+      });
+    }
   }
-  for (let i = 0; i < 3800; i++) {
+  // ใบหญ้า: เส้นโค้งเรียวสามเฉด
+  const blades = ['rgba(138,184,76,0.42)', 'rgba(94,142,52,0.4)', 'rgba(24,58,20,0.42)'];
+  for (let i = 0; i < 16000; i++) {
     const px = r() * S;
     const py = r() * S;
-    const len = 3 + r() * 6;
-    const lean = (r() - 0.5) * 3;
-    const col = r() < 0.5 ? 'rgba(128,172,70,0.34)' : 'rgba(26,62,22,0.38)';
+    const len = 6 + r() * 12;
+    const lean = (r() - 0.5) * 7;
+    const col = blades[Math.floor(r() * blades.length)]!;
     wrapped(S, (dx, dy) => {
       x.strokeStyle = col;
-      x.lineWidth = 1;
+      x.lineWidth = 1.4;
+      x.lineCap = 'round';
       x.beginPath();
       x.moveTo(px + dx, py + dy);
-      x.lineTo(px + dx + lean, py + dy - len);
+      x.quadraticCurveTo(px + dx + lean * 0.2, py + dy - len * 0.6, px + dx + lean, py + dy - len);
       x.stroke();
     });
   }
-  for (let i = 0; i < 90; i++) {
+  // ดอกไม้เล็ก ๆ (กลีบ 4 จุด + เกสร)
+  for (let i = 0; i < 160; i++) {
     const px = r() * S;
     const py = r() * S;
-    const col = ['#f2e6a0', '#f5f0e6', '#e8a0b8'][Math.floor(r() * 3)]!;
+    const col = ['#f6ebb0', '#f7f2e8', '#eda6bd', '#d8c4f0'][Math.floor(r() * 4)]!;
     x.fillStyle = col;
-    x.fillRect(px, py, 2, 2);
+    for (const [ox, oy] of [[-2.2, 0], [2.2, 0], [0, -2.2], [0, 2.2]] as const) {
+      x.beginPath();
+      x.arc(px + ox, py + oy, 1.7, 0, Math.PI * 2);
+      x.fill();
+    }
+    x.fillStyle = '#e4b43c';
+    x.beginPath();
+    x.arc(px, py, 1.3, 0, Math.PI * 2);
+    x.fill();
   }
   const tex = canvasTex(c, repeat);
-  return new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 1.4, roughness: 1 });
+  return new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 1.6, roughness: 1 });
 }
 
-/** ลานหินปูพื้น (cobblestone) */
+/** ลานหินปูพื้น (cobblestone): ก้อนหินโค้งมน มีเงาขอบ ไฮไลต์ และรอยด่าง */
 function stoneMaterial(repeat: number): THREE.MeshStandardMaterial {
-  const S = 512;
+  const S = 1024;
   const c = document.createElement('canvas');
   c.width = c.height = S;
   const x = c.getContext('2d')!;
   const r = lcg(11);
-  x.fillStyle = '#4d453c';
+  x.fillStyle = '#3d362e'; // ร่องปูนระหว่างก้อนหิน
   x.fillRect(0, 0, S, S);
-  const cell = 64;
+  const cell = 128;
   for (let row = 0; row < S / cell; row++) {
     const off = (row & 1) * (cell / 2);
     for (let col = -1; col <= S / cell; col++) {
       const sh = 50 + r() * 16;
-      x.fillStyle = `hsl(${30 + r() * 12}, ${6 + r() * 8}%, ${sh}%)`;
-      const px = col * cell + off + 3;
-      const py = row * cell + 3;
+      const hue = 30 + r() * 12;
+      const sat = 6 + r() * 8;
+      const px = col * cell + off + 6 + r() * 3;
+      const py = row * cell + 6 + r() * 3;
+      const w = cell - 12 - r() * 5;
+      const h = cell - 12 - r() * 5;
+      // เงาใต้ก้อนหิน
+      x.fillStyle = 'rgba(0,0,0,0.35)';
       x.beginPath();
-      x.roundRect(px, py, cell - 6, cell - 6, 12);
+      x.roundRect(px + 2, py + 4, w, h, 26);
       x.fill();
-      x.fillStyle = 'rgba(255,255,255,0.10)';
-      x.fillRect(px + 6, py + 4, cell - 22, 3);
+      // ตัวก้อน: ไล่เฉดจากมุมบนซ้ายสว่าง → ล่างขวาเข้ม
+      const g = x.createLinearGradient(px, py, px + w, py + h);
+      g.addColorStop(0, `hsl(${hue}, ${sat}%, ${sh + 7}%)`);
+      g.addColorStop(1, `hsl(${hue}, ${sat}%, ${sh - 7}%)`);
+      x.fillStyle = g;
+      x.beginPath();
+      x.roundRect(px, py, w, h, 26);
+      x.fill();
+      // รอยด่าง/เม็ดทราย
+      for (let k = 0; k < 26; k++) {
+        x.fillStyle = r() < 0.5 ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.08)';
+        const sx = px + 8 + r() * (w - 16);
+        const sy = py + 8 + r() * (h - 16);
+        x.beginPath();
+        x.arc(sx, sy, 1.5 + r() * 4, 0, Math.PI * 2);
+        x.fill();
+      }
+      // ไฮไลต์ขอบบน
+      x.strokeStyle = 'rgba(255,255,255,0.18)';
+      x.lineWidth = 3;
+      x.beginPath();
+      x.moveTo(px + 22, py + 5);
+      x.lineTo(px + w - 22, py + 5);
+      x.stroke();
     }
   }
   const tex = canvasTex(c, repeat);
-  return new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 3, roughness: 0.88 });
+  return new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 4, roughness: 0.86 });
 }
 
 function dirtMaterial(repeat: number): THREE.MeshStandardMaterial {
-  const S = 256;
+  const S = 512;
   const c = document.createElement('canvas');
   c.width = c.height = S;
   const x = c.getContext('2d')!;
   const r = lcg(3);
   x.fillStyle = '#8f7348';
   x.fillRect(0, 0, S, S);
-  for (let i = 0; i < 700; i++) {
-    x.fillStyle = `rgba(${r() < 0.5 ? '60,42,22' : '170,140,90'},${0.1 + r() * 0.18})`;
+  for (let i = 0; i < 260; i++) {
+    const px = r() * S;
+    const py = r() * S;
+    const rad = 10 + r() * 36;
+    wrapped(S, (dx, dy) => {
+      x.fillStyle = `rgba(${r() < 0.5 ? '120,92,56' : '176,146,96'},0.1)`;
+      x.beginPath();
+      x.arc(px + dx, py + dy, rad, 0, Math.PI * 2);
+      x.fill();
+    });
+  }
+  for (let i = 0; i < 2600; i++) {
+    x.fillStyle = `rgba(${r() < 0.5 ? '60,42,22' : '186,156,104'},${0.12 + r() * 0.2})`;
     const px = r() * S;
     const py = r() * S;
     wrapped(S, (dx, dy) => x.fillRect(px + dx, py + dy, 2 + r() * 5, 2 + r() * 3));
   }
-  return new THREE.MeshStandardMaterial({ map: canvasTex(c, repeat), roughness: 1 });
+  const tex = canvasTex(c, repeat);
+  return new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 1.2, roughness: 1 });
 }
 
 /** แถบน้ำตามเส้นโค้ง (แม่น้ำ) */

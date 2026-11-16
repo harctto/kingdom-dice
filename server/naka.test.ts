@@ -29,7 +29,7 @@ describe('platform match room', () => {
   it('seats the roster in order, starts when everyone is in, and fills the rest with bots', () => {
     const c = clock();
     const reports: MatchReport[] = [];
-    const m = new RoomManager(c.now, { rng: seededRng(5), onMatch: (r) => void reports.push(r) });
+    const m = new RoomManager(c.now, { pickSec: 0, rng: seededRng(5), onMatch: (r) => void reports.push(r) });
     const a = fakeConn();
     const b = fakeConn();
     const ra = m.joinMatch(a.conn, 'u0', match(2));
@@ -60,7 +60,7 @@ describe('platform match room', () => {
   it('starts after the wait even when part of the roster never shows up; absentees are bots but stay in the result', () => {
     const c = clock();
     const reports: MatchReport[] = [];
-    const m = new RoomManager(c.now, { rng: seededRng(5), onMatch: (r) => void reports.push(r) });
+    const m = new RoomManager(c.now, { pickSec: 0, rng: seededRng(5), onMatch: (r) => void reports.push(r) });
     const a = fakeConn();
     const r = m.joinMatch(a.conn, 'u0', match(3));
     assert.ok(!('error' in r));
@@ -80,7 +80,7 @@ describe('platform match room', () => {
   it('reports only roster members, ranks counted among them (tie = same rank), exactly once', () => {
     const c = clock();
     const reports: MatchReport[] = [];
-    const m = new RoomManager(c.now, { rng: seededRng(9), onMatch: (r) => void reports.push(r) });
+    const m = new RoomManager(c.now, { pickSec: 0, rng: seededRng(9), onMatch: (r) => void reports.push(r) });
     const conns = [fakeConn(), fakeConn()];
     const outs = conns.map((x, i) => m.joinMatch(x.conn, `u${i}`, match(2)));
     m.tick();
@@ -95,7 +95,7 @@ describe('platform match room', () => {
 
   it('opening the link again gives the same seat and closes the old tab; a bot-taken seat can be reclaimed', () => {
     const c = clock();
-    const m = new RoomManager(c.now, { rng: seededRng(5) });
+    const m = new RoomManager(c.now, { pickSec: 0, rng: seededRng(5) });
     const first = fakeConn();
     const r1 = m.joinMatch(first.conn, 'u0', match(1));
     assert.ok(!('error' in r1));
@@ -117,7 +117,7 @@ describe('platform match room', () => {
   it('reports the result even when the room closes mid-game (everyone left)', () => {
     const c = clock();
     const reports: MatchReport[] = [];
-    const m = new RoomManager(c.now, { rng: seededRng(5), onMatch: (r) => void reports.push(r) });
+    const m = new RoomManager(c.now, { pickSec: 0, rng: seededRng(5), onMatch: (r) => void reports.push(r) });
     const r = m.joinMatch(fakeConn().conn, 'u0', match(1));
     assert.ok(!('error' in r));
     m.tick();
@@ -129,7 +129,7 @@ describe('platform match room', () => {
   });
 
   it('has no rematch and no host', () => {
-    const m = new RoomManager(clock().now, { rng: seededRng(5) });
+    const m = new RoomManager(clock().now, { pickSec: 0, rng: seededRng(5) });
     const r = m.joinMatch(fakeConn().conn, 'u0', match(1));
     assert.ok(!('error' in r));
     assert.equal(r.room.rematch(r.seat), 'Rematch is not available');

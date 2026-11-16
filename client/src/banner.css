@@ -146,3 +146,34 @@
 .hud .tool.t-auto.off { filter: grayscale(0.85) brightness(0.8) drop-shadow(0 4px 4px rgba(0, 0, 0, 0.55)); }
 .hud .tool.t-auto.off::after { content: ''; position: absolute; left: 9px; right: 9px; top: 50%; height: 4px; border-radius: 2px; background: #ff7a6a; box-shadow: 0 0 0 1px #2a1b10; transform: rotate(-40deg); }
 .dock-note.out-rank { font-style: normal; font-weight: 700; color: #ffe08a; }
+
+/* กดทำ action แล้วซ่อนแผงปุ่มทันทีจนกว่าจะได้ state ใหม่ */
+.hud .dock.wait { opacity: 0; pointer-events: none; transform: translateX(-50%) translateY(12px); transition: opacity 0.12s, transform 0.12s; }
+
+/* ปุ่มอัพเกรดที่กดไม่ได้ + เหตุผลใต้ปุ่ม */
+.upg-blocked { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.upg-blocked .dock-note { flex: none; font-size: 12px; font-style: normal; max-width: 220px; }
+
+/* รอบที่เท่าไร + อีเวนต์ประจำรอบ */
+.hud .round-chip { position: absolute; left: 50%; top: calc(max(10px, env(safe-area-inset-top)) + 78px); transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 10px; font-size: 13px; font-weight: 700; color: #f3e3bd; background: rgba(40, 24, 12, 0.72); box-shadow: 0 0 0 1px #c9a24a; opacity: 0; pointer-events: auto; transition: opacity 0.2s; white-space: nowrap; }
+.hud .round-chip.show { opacity: 0.95; }
+.hud .round-chip .rc-event { position: relative; padding: 0 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.14); cursor: help; outline: none; }
+.hud .round-chip .rc-event:focus-visible { box-shadow: 0 0 0 2px #e8b73e; }
+.hud .round-chip .rc-tip { position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); display: none; flex-direction: column; gap: 3px; width: max-content; max-width: min(260px, 80vw); padding: 8px 12px 9px; border-radius: 6px; border: 2px solid #e8b73e; background: linear-gradient(#f6ead0, #e0c994); color: #24160a; font-weight: 600; white-space: normal; text-align: center; box-shadow: 0 6px 14px #000a; z-index: 6; pointer-events: none; }
+.hud .round-chip .rc-tip b { font-family: var(--display); font-size: 14px; }
+.hud .round-chip .rc-tip span { font-size: 13px; line-height: 1.35; }
+.hud .round-chip .rc-event:hover .rc-tip, .hud .round-chip .rc-event:focus .rc-tip { display: flex; }
+.hud .round-chip .rc-event.e-festival { color: #ffe08a; }
+.hud .round-chip .rc-event.e-boom { color: #9be08a; }
+.hud .round-chip .rc-event.e-drought { color: #f1c27a; }
+.hud .round-chip .rc-event.e-bandits { color: #ff9b8a; }
+@media (max-width: 1000px) {
+  .hud .round-chip { top: calc(max(8px, env(safe-area-inset-top)) + 106px); left: 8px; right: auto; transform: none; }
+}
+
+/* ป้ายสกิลฮีโร่บนแบนเนอร์ผู้เล่น */
+.pb-skill { font-style: normal; margin-right: 2px; cursor: help; }
+.pb-skill.used { opacity: 0.35; filter: grayscale(1); }
+.pb-skill { position: relative; }
+.pb-skill .pb-cd { position: absolute; right: -6px; bottom: -4px; min-width: 14px; padding: 0 3px; border-radius: 8px; font-size: 10px; line-height: 14px; text-align: center; color: #fff; background: #7a2a18; box-shadow: 0 0 0 1px #2a1b10; filter: none; }
+.hud .chipbtn.die-pick { min-width: 44px; font-size: 20px; font-weight: 800; }

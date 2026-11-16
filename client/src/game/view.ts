@@ -1,10 +1,11 @@
 import { groupSquares, square } from '../../../shared/board.ts';
 import type { GameActionMsg, PlayerInfo, RoomState } from '../../../shared/protocol.ts';
 import { whoActs } from '../../../shared/rules.ts';
-import type { GameEvent, GameState } from '../../../shared/types.ts';
+import type { EventId, GameEvent, GameState } from '../../../shared/types.ts';
 import { toast } from '../dom.ts';
 import { sfx } from '../audio.ts';
 import { cardText, onLang, sqName, t } from '../i18n.ts';
+import { DICE_EMOJI } from './diceUi.ts';
 import { Hud } from './hud.ts';
 import { GROUP_COLORS, seatStyle } from './layout.ts';
 import { GameScene } from './scene.ts';
@@ -22,6 +23,8 @@ export interface GameViewOptions {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const money = (n: number) => `$${n}`;
+/** สีแบนเนอร์ของอีเวนต์ประจำรอบ */
+const EVENT_COLOR: Record<EventId, string> = { festival: '#ffd75a', boom: '#6fcf6a', drought: '#d9a441', bandits: '#c0392b' };
 
 /** ตัวคุมหน้าเกม: รับ state+events จาก server → เล่นแอนิเมชันตามลำดับ → อัปเดต HUD */
 export class GameView {
@@ -123,12 +126,26 @@ export class GameView {
         for (const e of events) if (e.t === 'gameOver') this.hud.log(t('log.over'), 'good');
         // วงแหวนที่ตัวละครของคนที่ถึงตา + ซูมไปช่องที่กำลังประมูล/เสนอซื้อ (ซูมออกเมื่อจบ)
         this.scene.setTurn(state.phase.t === 'over' ? null : state.current);
+        const act = this.activityTarget(state);
+        this.scene.setActivity(act, act === null ? '' : seatStyle(whoActs(state)[0] ?? state.current).css);
         if (!skip) await this.scene.focusSquare(this.focusTarget(state));
         else void this.scene.focusSquare(this.focusTarget(state));
       }
     } finally {
       this.busy = false;
     }
+  }
+
+  /** ช่องที่มีคนกำลังทำกิจกรรมอยู่ (ตัดสินใจซื้อ / ประมูล / เสนอซื้อ / จ่ายค่าเช่า) ให้มีแสงวิ่งที่ขอบ */
+  private activityTarget(s: GameState): number | null {
+    if (s.phase.t === 'over') return null;
+    if (s.trade) return s.trade.get.props[0] ?? s.trade.give.props[0] ?? null;
+    if (s.phase.t === 'buy' || s.phase.t === 'auction' || s.phase.t === 'rent') return s.phase.square;
+    return null;
+  }
+
+  unlockDock(): void {
+    this.hud.unlockDock();
   }
 
   /** ช่องที่กล้องควรซูมเข้าไปดู: ช่องที่กำลังประมูล หรือช่องแรกในข้อเสนอเทรดที่ค้างอยู่ */
@@ -149,7 +166,6 @@ export class GameView {
     const next = events[k + 1];
     const sc = this.scene;
     const log = (txt: string, tone: 'normal' | 'good' | 'bad' = 'normal') => this.hud.log(txt, tone);
-    void after;
     switch (e.t) {
       case 'turn':
         this.hud.showTurn(e.player === this.o.me ? t('banner.yourTurn') : t('banner.turn', { name: this.name(e.player) }), seatStyle(e.player).css);
@@ -160,11 +176,18 @@ export class GameView {
         const [a, b] = e.dice;
         log(`${t('log.roll', { name: this.name(e.player), a, b, s: a + b })}${a === b ? ` ${t('log.doubles')}` : ''}`);
         sfx.dice();
+        // ลูกเต๋าที่ใช้ทอยเป็นโมเดลของผู้ทอย (ตามลูกเต๋าที่เลือกไว้)
+        sc.setDiceStyle(after.players.find((p) => p.id === e.player)?.dice ?? null);
         // ซูมเข้าหาเต๋า → ทอย → เลขเด้งกลางจอ
         await sc.diceCam(async () => {
           await sc.rollDice(a, b);
           this.hud.showDice(a, b);
-          await sleep(950);
+          if (a === b) {
+            sfx.chime();
+            sfx.coins();
+            this.scene.floatText('DOUBLES!', 0, '#ffd75a');
+          }
+          await sleep(420);
         });
         // ไม่มีการเดินตามมา → ซูมออกเอง
         if (!events.slice(k + 1, k + 4).some((x) => x.t === 'move')) await sc.endDiceCam();
@@ -181,7 +204,7 @@ export class GameView {
           // หยุดที่ช่องไหน → ป๊อปอัปชื่อพื้นที่กลางจอ (ถ้ากำลังเข้าคุก ป๊อปอัปของคุกจะขึ้นแทน)
           if (next?.t !== 'jail') {
             this.hud.showPlace(sqName(e.to), this.placeColor(e.to));
-            await sleep(1100);
+            await sleep(750);
           }
         });
         break;
@@ -285,6 +308,49 @@ export class GameView {
         sfx.lose();
         await sc.react(e.player, 'Death_A', 1300);
         sc.hidePiece(e.player);
+        break;
+      case 'roundEvent': {
+        const name = t(`event.${e.id}.name`);
+        const desc = t(`event.${e.id}.desc`, { group: e.group ? t(`group.${e.group}`) : '' });
+        log(t('log.event', { name, desc }), e.id === 'bandits' ? 'bad' : 'good');
+        this.hud.showTurn(t('banner.event', { name }), EVENT_COLOR[e.id]);
+        if (e.id === 'bandits') sfx.jail();
+        else sfx.chime();
+        await sleep(900);
+        break;
+      }
+      case 'roundEventEnd':
+        log(t('log.eventEnd', { name: t(`event.${e.id}.name`) }));
+        break;
+      case 'skill': {
+        const who = this.name(e.player);
+        // loaded: target = แต้มที่เลือก (ไม่ใช่ผู้เล่น)
+        const target = e.target === undefined || e.dice === 'loaded' ? '' : this.name(e.target);
+        log(t(`log.skill.${e.dice}`, { name: who, target, v: e.dice === 'loaded' ? String(e.target) : '' }), e.dice !== 'loaded' && e.target === this.o.me ? 'bad' : 'good');
+        this.hud.showTurn(`${DICE_EMOJI[e.dice]} ${t(`dice.${e.dice}.name`)}!`, seatStyle(e.player).css);
+        if (e.dice === 'frost') sfx.chime();
+        else if (e.dice === 'shield') sfx.clink();
+        else sfx.whoosh();
+        void sc.react(e.player, 'Cheering', 1000);
+        await sleep(800);
+        break;
+      }
+      case 'perk':
+        log(t(`log.perk.${e.dice}`, { name: this.name(e.player), amt: money(e.amount) }), 'good');
+        sc.floatText(`+${money(e.amount)}`, sc.pieceSquare(e.player), '#9be08a');
+        if (e.player === this.o.me) sfx.coins();
+        else sfx.coin();
+        await sleep(450);
+        break;
+      case 'swap':
+        // สองตัวละครกระโดดสลับที่กัน
+        await Promise.all([sc.jump(e.a, e.posA), sc.jump(e.b, e.posB)]);
+        this.hud.showPlace(sqName(e.posA), this.placeColor(e.posA));
+        await sleep(600);
+        break;
+      case 'skip':
+        log(t('log.skip', { name: this.name(e.player) }));
+        await sleep(500);
         break;
       case 'gameOver':
         if (e.winner !== null) {

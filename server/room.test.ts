@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { AFK_STRIKES_MAX, BOT_DELAY_MS, LOBBY_MAX_WAIT_SEC, RECONNECT_GRACE_SEC, ROOMS_PER_IP, TURN_SEC } from '../shared/constants.ts';
+import { AFK_STRIKES_MAX, BOT_DELAY_MS, LOBBY_MAX_WAIT_SEC, PICK_REVEAL_MS, PICK_SEC, RECONNECT_GRACE_SEC, ROOMS_PER_IP, TURN_SEC } from '../shared/constants.ts';
 import type { ServerMsg } from '../shared/protocol.ts';
 import { seededRng } from '../shared/rules.ts';
 import { Room, type Conn, type RoomEnv, type Seat } from './room.ts';
@@ -32,7 +32,7 @@ const seatOf = (r: ReturnType<Room['join']>): Seat => {
 };
 
 /** ห้อง 4 คน (เครื่องมือทดสอบ) */
-function fullRoom(env: RoomEnv = { rng: seededRng(3) }, auto = false, c = clock()) {
+function fullRoom(env: RoomEnv = { pickSec: 0, rng: seededRng(3) }, auto = false, c = clock()) {
   const room = new Room('ABCD', opts, auto, c.now, env);
   const conns = [0, 1, 2, 3].map(() => fakeConn());
   const seats = conns.map((x, i) => seatOf(room.join(x.conn, `P${i}`, i)));
@@ -71,7 +71,7 @@ describe('4-player rule', () => {
 
   it('quick-play starts by itself the moment the 4th player arrives, never before', () => {
     const c = clock();
-    const room = new Room('ABCD', opts, true, c.now, { rng: seededRng(1) });
+    const room = new Room('ABCD', opts, true, c.now, { pickSec: 0, rng: seededRng(1) });
     for (let i = 0; i < 3; i++) seatOf(room.join(fakeConn().conn, `P${i}`, 0));
     c.advance(60);
     room.tick(c.now());
@@ -196,7 +196,7 @@ describe('Game in a room', () => {
 
   it('a bot seat plays by itself after the delay', () => {
     const c = clock();
-    const { room, seats } = fullRoom({ rng: seededRng(5), allowBots: true }, false, c);
+    const { room, seats } = fullRoom({ pickSec: 0, rng: seededRng(5), allowBots: true }, false, c);
     seats.forEach((s) => room.setReady(s, true));
     room.hostAction(seats[0]!, 'start');
     const turn = room.game!.current;
@@ -247,7 +247,7 @@ describe('Game in a room', () => {
     actor.afk = AFK_STRIKES_MAX - 1;
     assert.equal(f.room.act(actor, { t: 'roll' }), null);
     assert.equal(actor.afk, 0);
-    const g = fullRoom({ rng: seededRng(8) });
+    const g = fullRoom({ pickSec: 0, rng: seededRng(8) });
     g.seats.forEach((x) => g.room.setReady(x, true));
     g.room.hostAction(g.seats[0]!, 'start');
     for (let i = 0; i < 2000 && !g.seats.some((x) => x.bot) && !g.room.isClosed(); i++) {
@@ -271,7 +271,7 @@ describe('Game in a room', () => {
 
   it('when only bots are left alive the game is decided at once and reported', () => {
     let reported: { playerId: number; rank: number }[] | null = null;
-    const f = fullRoom({ rng: seededRng(9), onResult: (r) => void (reported = r) });
+    const f = fullRoom({ pickSec: 0, rng: seededRng(9), onResult: (r) => void (reported = r) });
     f.seats.forEach((s) => f.room.setReady(s, true));
     f.room.hostAction(f.seats[0]!, 'start');
     for (const s of f.seats.slice(1)) f.room.leave(s); // ที่นั่งอื่นให้บอทเล่นแทน
@@ -300,6 +300,7 @@ describe('Game in a room', () => {
     let reported: { playerId: number; rank: number }[] | null = null;
     let calls = 0;
     const f = fullRoom({
+      pickSec: 0,
       rng: seededRng(9),
       onResult: (r) => {
         calls++;
@@ -377,7 +378,7 @@ describe('RoomManager', () => {
   });
 
   it('quick play fills one room with 4 players, then opens a second for the 5th', () => {
-    const m = new RoomManager(Date.now, { rng: seededRng(1) });
+    const m = new RoomManager(Date.now, { pickSec: 0, rng: seededRng(1) });
     const codes = new Set<string>();
     for (let i = 0; i < 5; i++) {
       const r = m.join(fakeConn().conn, `10.0.0.${i}`, 'quick', `P${i}`, 0);
@@ -425,6 +426,10 @@ describe('parseClientMsg', () => {
     assert.deepEqual(parseClientMsg('{"t":"act","a":{"t":"roll","by":3}}'), { t: 'act', a: { t: 'roll' } });
     assert.deepEqual(parseClientMsg('{"t":"act","a":{"t":"bid","amount":120}}'), { t: 'act', a: { t: 'bid', amount: 120 } });
     assert.deepEqual(parseClientMsg('{"t":"act","a":{"t":"build","square":39}}'), { t: 'act', a: { t: 'build', square: 39 } });
+    assert.deepEqual(parseClientMsg('{"t":"act","a":{"t":"useSkill"}}'), { t: 'act', a: { t: 'useSkill' } });
+    assert.deepEqual(parseClientMsg('{"t":"act","a":{"t":"useSkill","target":2,"by":9}}'), { t: 'act', a: { t: 'useSkill', target: 2 } });
+    assert.equal(parseClientMsg('{"t":"act","a":{"t":"useSkill","target":"2"}}'), null);
+    assert.equal(parseClientMsg('{"t":"act","a":{"t":"useSkill","target":-1}}'), null);
     const trade = parseClientMsg(
       JSON.stringify({ t: 'act', a: { t: 'propose', to: 2, give: { cash: 10, props: [1, 3], jailCards: 0 }, get: { cash: 0, props: [], jailCards: 1 } } }),
     );
@@ -452,5 +457,95 @@ describe('parseClientMsg', () => {
     ]) {
       assert.equal(parseClientMsg(raw), null, raw);
     }
+  });
+});
+
+describe('dice pick phase', () => {
+  const startPick = () => {
+    const f = fullRoom({ rng: seededRng(3) });
+    f.seats.forEach((s) => f.room.setReady(s, true));
+    assert.equal(f.room.hostAction(f.seats[0]!, 'start'), null);
+    return f;
+  };
+
+  it('start opens the pick screen first: playing, but no game yet', () => {
+    const f = startPick();
+    assert.equal(f.room.state, 'playing');
+    assert.equal(f.room.game, null);
+    const m = f.conns[0]!.lastRoom();
+    assert.deepEqual(m.pick?.picks, {});
+    assert.equal(m.pick?.locked, false);
+    assert.equal(m.pick?.endsInMs, PICK_SEC * 1000);
+    assert.equal(m.elapsedMs, undefined);
+    assert.equal(f.room.act(f.seats[0]!, { t: 'roll' }), 'No game is running');
+  });
+
+  it('first come first served: a taken die and a second pick are refused', () => {
+    const f = startPick();
+    assert.equal(f.room.pickDice(f.seats[0]!, 'golden'), null);
+    assert.equal(f.room.pickDice(f.seats[1]!, 'golden'), 'Dice already taken');
+    assert.equal(f.room.pickDice(f.seats[0]!, 'tycoon'), 'You already picked');
+    assert.equal(f.room.pickDice(f.seats[1]!, 'tycoon'), null);
+    assert.deepEqual(f.conns[2]!.lastRoom().pick?.picks, { 0: 'golden', 1: 'tycoon' });
+  });
+
+  it('everyone picks → the result is shown briefly, then the game starts with those dice', () => {
+    const f = startPick();
+    (['golden', 'twin', 'shield', 'swap'] as const).forEach((d, i) => assert.equal(f.room.pickDice(f.seats[i]!, d), null));
+    assert.equal(f.room.game === null, true, 'reveal first');
+    assert.equal(f.conns[0]!.lastRoom().pick?.locked, true);
+    assert.equal(f.room.pickDice(f.seats[0]!, 'frost'), 'Not picking now');
+    f.c.advance(PICK_REVEAL_MS / 1000 + 0.1);
+    f.room.tick(f.c.now());
+    assert.ok(f.room.game);
+    assert.deepEqual(f.room.game!.players.map((p) => [p.id, p.dice]).sort(), [[0, 'golden'], [1, 'twin'], [2, 'shield'], [3, 'swap']]);
+    assert.equal(f.conns[0]!.lastRoom().pick, undefined);
+    assert.ok(f.conns[0]!.lastGame());
+  });
+
+  it('time runs out: whoever has not picked gets a random die nobody took', () => {
+    const f = startPick();
+    f.room.pickDice(f.seats[2]!, 'frost');
+    f.c.advance(PICK_SEC + 1);
+    f.room.tick(f.c.now());
+    const locked = f.conns[0]!.lastRoom().pick!;
+    assert.equal(locked.locked, true);
+    const dice = Object.values(locked.picks);
+    assert.equal(dice.length, 4);
+    assert.equal(new Set(dice).size, 4, 'no duplicates');
+    assert.equal(locked.picks[2], 'frost');
+    f.c.advance(PICK_REVEAL_MS / 1000 + 0.1);
+    f.room.tick(f.c.now());
+    assert.deepEqual(
+      f.room.game!.players.map((p) => p.dice).sort(),
+      [...dice].sort(),
+    );
+  });
+
+  it('bots never block the screen: they only get leftovers when the humans are done', () => {
+    const c = clock();
+    const room = new Room('ABCD', opts, false, c.now, { rng: seededRng(4), allowBots: true });
+    const h = seatOf(room.join(fakeConn().conn, 'H', 0));
+    room.setReady(h, true);
+    for (let i = 0; i < 3; i++) assert.equal(room.hostAction(h, 'addBot'), null);
+    assert.equal(room.hostAction(h, 'start'), null);
+    assert.equal(room.pickDice(h, 'luckySeven'), null); // คนเดียวที่เป็นคนจริง เลือกแล้ว = ล็อกทันที
+    assert.equal((room as any).pick.picks.size, 4);
+    assert.equal((room as any).pick.picks.get(h.id), 'luckySeven');
+  });
+
+  it('resuming during the pick screen shows the picks so far', () => {
+    const f = startPick();
+    f.room.pickDice(f.seats[0]!, 'builder');
+    const again = fakeConn();
+    f.room.resume(again.conn, f.seats[1]!.token);
+    assert.deepEqual(again.lastRoom().pick?.picks, { 0: 'builder' });
+  });
+
+  it('parseClientMsg accepts only real dice', () => {
+    assert.deepEqual(parseClientMsg('{"t":"pickDice","dice":"swap"}'), { t: 'pickDice', dice: 'swap' });
+    assert.equal(parseClientMsg('{"t":"pickDice","dice":"banana"}'), null);
+    assert.equal(parseClientMsg('{"t":"pickDice"}'), null);
+    assert.equal(parseClientMsg('{"t":"pickDice","dice":3}'), null);
   });
 });

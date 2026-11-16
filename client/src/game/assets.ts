@@ -15,7 +15,14 @@ export function loadGltf(path: string): Promise<GLTF> {
       g.scene.traverse((o) => {
         const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
         if (!mat) return;
-        if (mat.map) mat.map.anisotropy = 16;
+        if (mat.map) {
+          // พาเลตต์สีของโมเดล: ไม่ให้เบลอ/แตกตอนซูมไกลหรือมองเฉียง
+          mat.map.anisotropy = 16;
+          mat.map.generateMipmaps = true;
+          mat.map.minFilter = THREE.LinearMipmapLinearFilter;
+          mat.map.magFilter = THREE.LinearFilter;
+          mat.map.needsUpdate = true;
+        }
         mat.envMapIntensity = 0.9;
       });
       return g;

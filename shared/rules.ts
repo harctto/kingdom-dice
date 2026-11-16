@@ -3,11 +3,15 @@
 
 import { BOARD_SIZE, GO_TO_JAIL_POS, JAIL_POS, RAILROADS, SQUARES, UTILITIES, groupSquares, isOwnable, square } from './board.ts';
 import { CHANCE, CHEST, cardOf, deckCards } from './cards.ts';
+import { BUILDER_DISCOUNT, DICE, GOLDEN_BONUS, LUCKY_SEVEN_BONUS, MERCHANT_DISCOUNT, THIEF_AMOUNT, TYCOON_RENT, round5, type DiceInfo } from './dice.ts';
 import type {
   Action,
   ApplyResult,
   DeckName,
+  DiceId,
+  EventId,
   GameEvent,
+  Group,
   GameState,
   PayReason,
   Phase,
@@ -26,6 +30,15 @@ export const MAX_JAIL_TURNS = 3;
 export const HOUSE_SUPPLY = 32;
 export const HOTEL_SUPPLY = 12;
 export const UNMORTGAGE_RATE = 1.1;
+export const EVENT_FIRST_ROUND = 3; // อีเวนต์แรกเริ่มรอบนี้ (ให้เปิดเกมสงบก่อน)
+export const EVENT_EVERY = 3; // สุ่มอีเวนต์ใหม่ทุก ๆ กี่รอบ
+export const EVENT_LASTS = 2; // อีเวนต์ที่มีผลต่อเนื่อง ยาวกี่รอบ
+export const FESTIVAL_MULT = 2; // เงินเดือนผ่าน Go
+export const BOOM_MULT = 1.5; // ค่าเช่าทุกช่อง
+export const BANDIT_LOSS = 100; // โจรปล้นคนที่มีเงินสดมากสุด
+const EVENT_IDS: readonly EventId[] = ['festival', 'boom', 'drought', 'bandits'];
+/** ชุดสีที่ drought สุ่มเลือกได้ (ไม่รวมรถไฟ/สาธารณูปโภค) */
+const DROUGHT_GROUPS: readonly Group[] = ['brown', 'lightblue', 'pink', 'orange', 'red', 'yellow', 'green', 'darkblue'];
 /** ช่องจุดเริ่มต้น: เดินลงพอดี = อัพเกรดทรัพย์สินช่องไหนก็ได้ที่เป็นของตัวเอง */
 const GO_POS = 0;
 
@@ -63,12 +76,24 @@ const cur = (s: GameState): PlayerState => P(s, s.current);
 const prop = (s: GameState, i: number): PropState => s.props[i] ?? fail(`Unknown square ${i}`);
 const alive = (s: GameState): PlayerState[] => s.players.filter((p) => !p.bankrupt);
 
-export function createGame(playerIds: number[], rng: Rng): GameState {
+/** dice = ลูกเต๋าที่แต่ละที่นั่งเลือก (ไม่ใส่ = ไม่มีความสามารถ) */
+export function createGame(playerIds: number[], rng: Rng, dice: Record<number, DiceId> = {}): GameState {
   if (new Set(playerIds).size !== playerIds.length) throw new RangeError('duplicate player ids');
   if (playerIds.length < 2) throw new RangeError('Monopoly needs at least 2 players');
   const order = shuffle(playerIds, rng);
   return {
-    players: order.map((id) => ({ id, cash: START_CASH, pos: 0, inJail: false, jailTurns: 0, jailCards: [], bankrupt: false })),
+    players: order.map((id) => ({
+      id,
+      cash: START_CASH,
+      pos: 0,
+      inJail: false,
+      jailTurns: 0,
+      jailCards: [],
+      bankrupt: false,
+      dice: dice[id] ?? null,
+      cooldown: 0,
+      frozen: false,
+    })),
     props: Array.from({ length: BOARD_SIZE }, () => ({ owner: null, mortgaged: false, houses: 0 })),
     current: order[0] as number,
     phase: { t: 'roll' },
@@ -90,6 +115,8 @@ export function createGame(playerIds: number[], rng: Rng): GameState {
     trade: null,
     eliminated: [],
     turn: 1,
+    round: 1,
+    event: null,
     winner: null,
   };
 }
@@ -114,7 +141,20 @@ export function ownsGroup(s: GameState, owner: number, squareIdx: number): boole
   return g !== undefined && groupSquares(g).every((i) => prop(s, i).owner === owner);
 }
 
+/** ค่าเช่าของช่อง i ตอนนี้ (รวมผลอีเวนต์ boom / drought) */
 export function rentFor(s: GameState, i: number, dice: number, opts: { rentMult?: number; utilityTen?: boolean } = {}): number {
+  let rent = baseRent(s, i, dice, opts);
+  const e = s.event;
+  if (rent > 0 && e) {
+    if (e.id === 'drought' && square(i).group === e.group) return 0;
+    if (e.id === 'boom') rent = Math.round(rent * BOOM_MULT);
+  }
+  const owner = prop(s, i).owner;
+  if (rent > 0 && owner !== null && P(s, owner).dice === 'tycoon') rent = Math.round(rent * TYCOON_RENT);
+  return rent;
+}
+
+function baseRent(s: GameState, i: number, dice: number, opts: { rentMult?: number; utilityTen?: boolean }): number {
   const sq = square(i);
   const pr = prop(s, i);
   const owner = pr.owner;
@@ -170,6 +210,16 @@ export function applyAction(state: GameState, action: Action, rng: Rng): ApplyRe
   const ev: GameEvent[] = [];
   try {
     run(s, action, rng, ev);
+    // ขึ้นรอบใหม่: จบ/สุ่มอีเวนต์ แล้วแทรก event ต่อท้าย 'round' (ก่อน 'turn')
+    let at = -1;
+    ev.forEach((e, k) => {
+      if (e.t === 'round') at = k;
+    });
+    if (at >= 0) {
+      const extra: GameEvent[] = [];
+      startRound(s, extra, rng);
+      ev.splice(at + 1, 0, ...extra);
+    }
   } catch (e) {
     if (e instanceof Invalid) return { ok: false, error: e.message };
     throw e;
@@ -212,10 +262,11 @@ function run(s: GameState, a: Action, rng: Rng, ev: GameEvent[]): void {
       needPhase(s, 'roll');
       const p = cur(s);
       if (!p.inJail) fail('You are not in jail');
-      if (p.cash < JAIL_FINE) fail('Not enough cash');
-      p.cash -= JAIL_FINE;
+      const fine = jailFine(s, p.id);
+      if (p.cash < fine) fail('Not enough cash');
+      p.cash -= fine;
       leaveJail(s, ev, p, 'fine');
-      ev.push({ t: 'pay', from: p.id, to: null, amount: JAIL_FINE, reason: 'fine' });
+      if (fine > 0) ev.push({ t: 'pay', from: p.id, to: null, amount: fine, reason: 'fine' });
       return roll(s, ev, rng); // จ่ายแล้วทอยให้เลย
     }
 
@@ -236,7 +287,7 @@ function run(s: GameState, a: Action, rng: Rng, ev: GameEvent[]): void {
       needPhase(s, 'buy');
       const ph = s.phase as Extract<Phase, { t: 'buy' }>;
       const p = cur(s);
-      const price = square(ph.square).price as number;
+      const price = buyPrice(s, p.id, ph.square);
       if (p.cash < price) fail('Not enough cash');
       p.cash -= price;
       prop(s, ph.square).owner = p.id;
@@ -329,6 +380,10 @@ function run(s: GameState, a: Action, rng: Rng, ev: GameEvent[]): void {
       needPhase(s, 'end');
       return nextTurn(s, ev);
 
+    case 'useSkill':
+      needTurn(s, a.by);
+      return useSkill(s, ev, rng, by, a.target);
+
     case 'propose':
       needTurn(s, a.by);
       needPhase(s, 'roll', 'end', 'rent');
@@ -347,12 +402,22 @@ function run(s: GameState, a: Action, rng: Rng, ev: GameEvent[]): void {
 function nextTurn(s: GameState, ev: GameEvent[]): void {
   const n = s.players.length;
   const start = s.players.findIndex((p) => p.id === s.current);
-  for (let k = 1; k <= n; k++) {
-    const cand = s.players[(start + k) % n] as PlayerState;
-    if (!cand.bankrupt) {
-      s.current = cand.id;
-      break;
+  const round0 = s.round;
+  const skipped: GameEvent[] = [];
+  // เดินทีละที่นั่ง: ผ่านต้นโต๊ะ (index 0) = ขึ้นรอบใหม่. 2 รอบ: รอบแรกอาจข้ามคนที่ถูก freeze (ล้างธงให้) รอบสองจึงเจอคนที่เล่นได้แน่
+  for (let k = 1; k <= 2 * n; k++) {
+    const idx = (start + k) % n;
+    if (idx === 0) s.round++;
+    const cand = s.players[idx] as PlayerState;
+    if (cand.bankrupt) continue;
+    if (cand.frozen) {
+      cand.frozen = false;
+      skipped.push({ t: 'skip', player: cand.id });
+      continue;
     }
+    s.current = cand.id;
+    if (cand.cooldown > 0) cand.cooldown--; // ตาของเจ้าของมาถึง: คูลดาวน์ลด 1
+    break;
   }
   s.phase = { t: 'roll' };
   s.doubles = 0;
@@ -361,7 +426,8 @@ function nextTurn(s: GameState, ev: GameEvent[]): void {
   s.moved = false;
   s.lastRoll = null;
   s.turn++;
-  ev.push({ t: 'turn', player: s.current });
+  if (s.round !== round0) ev.push({ t: 'round', n: s.round });
+  ev.push(...skipped, { t: 'turn', player: s.current });
 }
 
 /** จัดการช่องเสร็จแล้ว: ทอยอีก (doubles) หรือจบตา */
@@ -392,13 +458,18 @@ function returnJailCard(s: GameState, deck: DeckName): void {
   if (card) s[deck].push(card.id);
 }
 
-function roll(s: GameState, ev: GameEvent[], rng: Rng): void {
+/** force: ความสามารถของลูกเต๋า (twin = ออกแต้มเบิ้ล, loaded = กำหนดแต้มลูกแรก) */
+function roll(s: GameState, ev: GameEvent[], rng: Rng, force: { d1?: number; double?: boolean } = {}): void {
   const p = cur(s);
-  const d1 = rng.die();
-  const d2 = rng.die();
+  const d1 = force.d1 ?? rng.die();
+  const d2 = force.double ? d1 : rng.die();
   const dbl = d1 === d2;
   s.lastRoll = [d1, d2];
   ev.push({ t: 'roll', player: p.id, dice: [d1, d2] });
+  if (p.dice === 'luckySeven' && d1 + d2 === 7) {
+    p.cash += LUCKY_SEVEN_BONUS;
+    ev.push({ t: 'perk', player: p.id, dice: 'luckySeven', amount: LUCKY_SEVEN_BONUS });
+  }
 
   if (p.inJail) {
     s.rollAgain = false;
@@ -412,14 +483,15 @@ function roll(s: GameState, ev: GameEvent[], rng: Rng): void {
       return;
     }
     // ครบ 3 ตาไม่ได้ doubles: ต้องจ่ายค่าปรับแล้วเดินตามเต๋า
-    if (p.cash >= JAIL_FINE) {
-      p.cash -= JAIL_FINE;
-      ev.push({ t: 'pay', from: p.id, to: null, amount: JAIL_FINE, reason: 'fine' });
+    const fine = jailFine(s, p.id);
+    if (p.cash >= fine) {
+      p.cash -= fine;
+      if (fine > 0) ev.push({ t: 'pay', from: p.id, to: null, amount: fine, reason: 'fine' });
       leaveJail(s, ev, p, 'fine');
       return doMove(s, ev, rng, d1 + d2);
     }
-    s.phase = { t: 'debt', creditor: null, amount: JAIL_FINE, resume: { t: 'jailMove', steps: d1 + d2 } };
-    ev.push({ t: 'debt', player: p.id, creditor: null, amount: JAIL_FINE });
+    s.phase = { t: 'debt', creditor: null, amount: fine, resume: { t: 'jailMove', steps: d1 + d2 } };
+    ev.push({ t: 'debt', player: p.id, creditor: null, amount: fine });
     return;
   }
 
@@ -450,8 +522,9 @@ function moveTo(s: GameState, ev: GameEvent[], p: PlayerState, to: number, colle
   s.moved = true;
   ev.push({ t: 'move', player: p.id, from, to });
   if (collectGo && to < from) {
-    p.cash += GO_SALARY;
-    ev.push({ t: 'passGo', player: p.id, amount: GO_SALARY });
+    const salary = GO_SALARY * (s.event?.id === 'festival' ? FESTIVAL_MULT : 1) + (p.dice === 'golden' ? GOLDEN_BONUS : 0);
+    p.cash += salary;
+    ev.push({ t: 'passGo', player: p.id, amount: salary });
   }
 }
 
@@ -479,7 +552,7 @@ function land(s: GameState, ev: GameEvent[], rng: Rng, opts: { rentMult?: number
       }
       if (pr.owner === p.id || pr.mortgaged) return true;
       let dice = s.lastRoll ? s.lastRoll[0] + s.lastRoll[1] : 0;
-      if (opts.utilityTen) {
+      if (opts.utilityTen || (sq.kind === 'utility' && !s.lastRoll)) {
         const d1 = rng.die();
         const d2 = rng.die();
         dice = d1 + d2;
@@ -577,6 +650,136 @@ function drawCard(s: GameState, ev: GameEvent[], rng: Rng, deck: DeckName): bool
       }
       return true;
     }
+  }
+}
+
+// ---------- round events ----------
+
+/** ขึ้นรอบใหม่ (เรียกหลัง nextTurn ที่ขึ้นรอบ): จบอีเวนต์ที่หมดเวลา แล้วสุ่มอีเวนต์ใหม่ตามรอบ */
+function startRound(s: GameState, ev: GameEvent[], rng: Rng): void {
+  if (s.phase.t === 'over') return;
+  if (s.event && s.round > s.event.until) {
+    ev.push({ t: 'roundEventEnd', id: s.event.id });
+    s.event = null;
+  }
+  if (s.event || s.round < EVENT_FIRST_ROUND || (s.round - EVENT_FIRST_ROUND) % EVENT_EVERY !== 0) return;
+  const id = EVENT_IDS[rng.int(EVENT_IDS.length)] as EventId;
+  // bandits มีผลครั้งเดียวทันที: นับว่ามีผลถึงรอบนี้รอบเดียว
+  const until = s.round + (id === 'bandits' ? 0 : EVENT_LASTS - 1);
+  const group = id === 'drought' ? (DROUGHT_GROUPS[rng.int(DROUGHT_GROUPS.length)] as Group) : undefined;
+  s.event = group ? { id, until, group } : { id, until };
+  ev.push({ t: 'roundEvent', id, until, ...(group ? { group } : {}) });
+  if (id === 'bandits') {
+    // คนที่มีเงินสดมากสุดโดนปล้น (เท่ากัน = คนที่นั่งก่อนในลำดับตา). เอาเท่าที่มี ไม่เข้า debt เพราะไม่ใช่ตาของเขา
+    const live = alive(s);
+    const rich = live.reduce((best, p) => (p.cash > best.cash ? p : best), live[0] as PlayerState);
+    const take = Math.min(rich.cash, BANDIT_LOSS);
+    if (take > 0) {
+      rich.cash -= take;
+      ev.push({ t: 'pay', from: rich.id, to: null, amount: take, reason: 'event' });
+    }
+  }
+}
+
+// ---------- dice abilities ----------
+
+const diceOf = (p: PlayerState): DiceInfo | null => (p.dice ? DICE[p.dice] : null);
+
+/** ราคาซื้อช่องว่างของผู้เล่น id (merchant ลดให้; ประมูลไม่ลด) */
+export function buyPrice(s: GameState, id: number, i: number): number {
+  const price = square(i).price as number;
+  return P(s, id).dice === 'merchant' ? round5(price * (1 - MERCHANT_DISCOUNT)) : price;
+}
+
+/** ค่าสร้างบ้านของผู้เล่น id บนช่อง i (builder ลดให้) */
+export function buildCost(s: GameState, id: number, i: number): number {
+  const cost = square(i).houseCost as number;
+  return P(s, id).dice === 'builder' ? round5(cost * (1 - BUILDER_DISCOUNT)) : cost;
+}
+
+/** ค่าปรับออกคุกของผู้เล่น id (key = ฟรี) */
+export function jailFine(s: GameState, id: number): number {
+  return P(s, id).dice === 'key' ? 0 : JAIL_FINE;
+}
+
+/** ผู้เล่นที่เป็นเป้าหมายของลูกเต๋าที่กดใช้ได้ (arg ไม่ใช่ player = ว่าง) */
+export function skillTargets(s: GameState, id: number): number[] {
+  const p = P(s, id);
+  const others = alive(s).filter((o) => o.id !== id);
+  switch (p.dice) {
+    case 'thief':
+      return others.filter((o) => o.cash > 0).map((o) => o.id);
+    case 'frost':
+      return others.filter((o) => !o.frozen).map((o) => o.id);
+    case 'swap':
+      return p.inJail ? [] : others.filter((o) => !o.inJail && o.pos !== p.pos).map((o) => o.id);
+    default:
+      return [];
+  }
+}
+
+/** กดใช้ความสามารถได้ตอนนี้ไหม (ไม่รวมการเลือกเป้าหมาย/แต้ม): null = ได้, ไม่ใช่ = เหตุผลที่ใช้ไม่ได้ */
+export function skillBlocker(s: GameState, id: number): string | null {
+  const p = P(s, id);
+  const d = diceOf(p);
+  if (p.bankrupt) return 'You are out of the game';
+  if (!d || d.kind !== 'active') return 'Your dice has no active ability';
+  if (s.phase.t === 'over' || s.trade) return 'Not allowed now';
+  if (s.current !== id) return 'Not your turn';
+  if (p.cooldown > 0) return 'Ability is recharging';
+  if (!d.phases.includes(s.phase.t)) return `Not allowed now (${s.phase.t})`;
+  if (d.arg === 'player' && skillTargets(s, id).length === 0) return 'No valid target';
+  return null;
+}
+
+function useSkill(s: GameState, ev: GameEvent[], rng: Rng, p: PlayerState, target: number | undefined): void {
+  const why = skillBlocker(s, p.id);
+  if (why) fail(why);
+  const dice = p.dice as DiceId;
+  const info = DICE[dice];
+  if (info.arg === 'player' && (target === undefined || !skillTargets(s, p.id).includes(target))) fail('Choose a valid target');
+  if (dice === 'loaded' && !(Number.isInteger(target) && (target as number) >= 1 && (target as number) <= 6)) fail('Choose a number from 1 to 6');
+  p.cooldown = info.cooldown;
+  switch (dice) {
+    case 'twin':
+      ev.push({ t: 'skill', player: p.id, dice });
+      return roll(s, ev, rng, { double: true });
+    case 'loaded':
+      ev.push({ t: 'skill', player: p.id, dice, target: target as number });
+      return roll(s, ev, rng, { d1: target as number });
+    case 'shield': {
+      const r = s.phase as Extract<Phase, { t: 'rent' }>;
+      ev.push({ t: 'skill', player: p.id, dice, target: r.owner });
+      return afterLanding(s, ev);
+    }
+    case 'thief': {
+      const victim = P(s, target as number);
+      const take = Math.min(victim.cash, THIEF_AMOUNT);
+      victim.cash -= take;
+      p.cash += take;
+      ev.push({ t: 'skill', player: p.id, dice, target: victim.id });
+      ev.push({ t: 'pay', from: victim.id, to: p.id, amount: take, reason: 'skill' });
+      return;
+    }
+    case 'frost':
+      P(s, target as number).frozen = true;
+      ev.push({ t: 'skill', player: p.id, dice, target: target as number });
+      return;
+    case 'swap': {
+      // สลับตำแหน่งแทนการทอย: เราลงช่องใหม่ตามปกติ (ไม่ได้เงินเดือน Go), อีกฝ่ายแค่ย้ายที่
+      const other = P(s, target as number);
+      const [a, b] = [p.pos, other.pos];
+      p.pos = b;
+      other.pos = a;
+      s.upgradeUsed = false;
+      s.moved = true;
+      ev.push({ t: 'skill', player: p.id, dice, target: other.id });
+      ev.push({ t: 'swap', a: p.id, b: other.id, posA: b, posB: a });
+      if (land(s, ev, rng, {})) afterLanding(s, ev);
+      return;
+    }
+    default:
+      return fail('Your dice has no active ability');
   }
 }
 
@@ -751,7 +954,7 @@ export function buildBlocker(s: GameState, id: number, i: number): BuildBlocker 
   } else if (ownGroup(s, id, i).some((g) => prop(s, g).mortgaged)) return 'mortgaged';
   if (pr.houses >= 5) return 'hotel';
   if (full && pr.houses > Math.min(...ownGroup(s, id, i).map((g) => prop(s, g).houses))) return 'even';
-  if (me.cash < (sq.houseCost as number)) return 'cash';
+  if (me.cash < buildCost(s, id, i)) return 'cash';
   if (pr.houses === 4 ? s.hotelSupply < 1 : s.houseSupply < 1) return 'supply';
   return null;
 }
@@ -770,7 +973,7 @@ function build(s: GameState, ev: GameEvent[], p: PlayerState, i: number): void {
   const why = buildBlocker(s, p.id, i);
   if (why === 'supply' && pr.houses === 4) fail('No hotels left in the bank');
   if (why) fail(BUILD_MSG[why]);
-  const cost = sq.houseCost as number;
+  const cost = buildCost(s, p.id, i);
   if (pr.houses === 4) {
     s.hotelSupply--;
     s.houseSupply += 4;
@@ -783,21 +986,24 @@ function build(s: GameState, ev: GameEvent[], p: PlayerState, i: number): void {
   ev.push({ t: 'build', player: p.id, square: i, level: pr.houses });
 }
 
+/** เงินที่ได้เมื่อขายช่อง i ทิ้ง: ครึ่งราคาบ้านทุกหลัง + ครึ่งราคาช่อง */
+export function sellValue(s: GameState, i: number): number {
+  const sq = square(i);
+  return (prop(s, i).houses * ((sq.houseCost as number | undefined) ?? 0)) / 2 + ((sq.mortgage as number | undefined) ?? 0);
+}
+
+/** ขายสิ่งปลูกสร้าง = ถอนสิทธิ์ช่องนั้นทิ้งทั้งช่อง: ได้เงินคืน บ้าน/โรงแรมกลับธนาคาร ช่องกลับเป็นของว่าง (ต้องวนมาซื้อใหม่) */
 function sellHouse(s: GameState, ev: GameEvent[], p: PlayerState, i: number): void {
   const pr = ownedProperty(s, p, i);
-  const sq = square(i);
   if (pr.houses === 0) fail('Nothing to sell there');
-  if (pr.houses < Math.max(...ownGroup(s, p.id, i).map((g) => prop(s, g).houses))) fail('Sell evenly across the group');
-  if (pr.houses === 5) {
-    if (s.houseSupply < 4) fail('Not enough houses in the bank to replace the hotel');
-    s.hotelSupply++;
-    s.houseSupply -= 4;
-  } else {
-    s.houseSupply++;
-  }
-  pr.houses--;
-  p.cash += (sq.houseCost as number) / 2;
-  ev.push({ t: 'sellHouse', player: p.id, square: i, level: pr.houses, amount: (sq.houseCost as number) / 2 });
+  const amount = sellValue(s, i);
+  if (pr.houses === 5) s.hotelSupply++;
+  else s.houseSupply += pr.houses;
+  pr.houses = 0;
+  pr.owner = null;
+  pr.mortgaged = false;
+  p.cash += amount;
+  ev.push({ t: 'sellHouse', player: p.id, square: i, level: 0, amount });
 }
 
 function mortgage(s: GameState, ev: GameEvent[], p: PlayerState, i: number): void {
