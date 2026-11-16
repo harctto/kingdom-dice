@@ -2,7 +2,7 @@
 import { groupSquares, square } from '../shared/board.ts';
 import { THIEF_AMOUNT } from '../shared/dice.ts';
 import { BOARD_SIZE } from '../shared/board.ts';
-import { GO_SALARY, buildBlocker, buildCost, buyPrice, jailFine, netWorth, rentFor, skillBlocker, skillTargets, unmortgageCost } from '../shared/rules.ts';
+import { GO_SALARY, buildBlocker, buildCost, buyPrice, jailFine, netWorth, railTargets, rentFor, skillBlocker, skillTargets, unmortgageCost } from '../shared/rules.ts';
 import type { Action, GameState, Trade, TradeSide } from '../shared/types.ts';
 
 const RESERVE_BUY = 100; // เงินสำรองหลังซื้อ
@@ -12,6 +12,7 @@ const SHIELD_MIN_RENT = 100; // shield: ใช้เมื่อค่าเช�
 const TWIN_MIN_CASH = 400; // twin: ทอยเบิ้ลเพิ่มเมื่อมีเงินพอรับความเสี่ยง (ติดคุกอยู่ = ใช้เพื่อออกคุกเสมอ)
 const LOADED_MIN_EDGE = 50; // loaded: เลือกแต้มเมื่อดีกว่าทอยเฉย ๆ อย่างน้อยเท่านี้ (หน่วยคะแนนด้านล่าง)
 const SWAP_MIN_SCORE = 80; // swap: สลับเมื่อช่องของคู่แข่งดีพอ
+const RAIL_MIN_EDGE = 15; // rail: นั่งรถไฟเมื่อคะแนนช่องที่คาดว่าจะไปลงดีขึ้นอย่างน้อยเท่านี้
 const TRADE_COOLDOWN_TURNS = 8; // บอทเสนอเทรดซ้ำได้ทุก ๆ 8 ตา (ประมาณสองรอบโต๊ะ) กันเสนอวนไม่จบ
 
 /** ความจำของบอททั้งห้อง (Room ถือไว้, เริ่มใหม่ทุกเกม) */
@@ -185,6 +186,24 @@ export function chooseAction(s: GameState, by: number, mem: BotMemory = newBotMe
       if (p.cash - price >= reserve) return { t: 'buy', by };
       // ไม่ซื้อเอง: เปิดประมูลให้คนอื่น (บอทอื่นอาจซื้อ) ยกเว้นไม่มีเงินเหลือพอจะประมูลเลย
       return p.cash >= 20 ? { t: 'auction', by } : { t: 'decline', by };
+    }
+
+    case 'rail': {
+      // นั่งรถไฟเมื่อจุดปลายทางทำให้ทอยครั้งหน้าดีขึ้นพอ (หลบค่าเช่าคู่แข่ง/เข้าใกล้ช่องที่ซื้อได้/Go)
+      const from = s.phase.square;
+      const avg = (pos: number) => {
+        let sum = 0;
+        for (let d = 2; d <= 12; d++) {
+          const to = pos + d;
+          sum += (6 - Math.abs(7 - d)) * (landScore(s, by, to % BOARD_SIZE, p.cash) + (to >= BOARD_SIZE ? GO_SALARY : 0));
+        }
+        return sum / 36;
+      };
+      const here = avg(from);
+      const best = railTargets(s, by, from)
+        .map((to) => ({ to, sc: avg(to) }))
+        .sort((a, b) => b.sc - a.sc)[0];
+      return best && best.sc - here >= RAIL_MIN_EDGE ? { t: 'ride', by, to: best.to } : { t: 'skipRail', by };
     }
 
     case 'rent':

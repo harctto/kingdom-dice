@@ -76,6 +76,7 @@ export type Phase =
   | { t: 'buy'; square: number } // ถึงที่ว่าง: ซื้อ หรือปฏิเสธ → ประมูล
   | { t: 'rent'; square: number; owner: number; amount: number } // ลงช่องของคนอื่น: จ่ายค่าเช่า หรือเสนอซื้อช่องนั้น
   | { t: 'auction'; square: number; bid: number; bidder: number | null; order: number[]; active: number[]; turn: number }
+  | { t: 'rail'; square: number } // ลงทางรถไฟของตัวเองและมีทางรถไฟอื่นของตัวเองอีก: เลือกนั่งไปอีกที่ (ride) หรือไม่ไป (skipRail)
   | { t: 'debt'; creditor: number | null; amount: number; each?: number; resume: Resume } // ต้องหาเงิน (จำนอง/ขายบ้าน) หรือล้มละลาย
   | { t: 'end' } // จัดการทรัพย์สิน/เทรด/จบตา
   | { t: 'over' };
@@ -149,6 +150,8 @@ export type Action =
   | { t: 'rejectTrade'; by: number }
   | { t: 'cancelTrade'; by: number }
   | { t: 'forfeit'; by: number }
+  | { t: 'ride'; by: number; to: number } // phase rail: นั่งรถไฟไปทางรถไฟอีกที่ของตัวเอง (ฟรี ไม่ได้เงินเดือน Go)
+  | { t: 'skipRail'; by: number } // phase rail: ไม่ไป
   /** กดใช้ความสามารถของลูกเต๋า: thief/frost/swap ต้องระบุ target = id ผู้เล่น, loaded ต้องระบุ target = แต้ม 1-6 */
   | { t: 'useSkill'; by: number; target?: number };
 
@@ -187,6 +190,8 @@ export type GameEvent =
   /** swap: a ย้ายไป posA, b ย้ายไป posB */
   | { t: 'swap'; a: number; b: number; posA: number; posB: number }
   | { t: 'skip'; player: number }
+  /** นั่งรถไฟจากทางรถไฟ from ไป to (ไม่มี event move ตามมา) */
+  | { t: 'rail'; player: number; from: number; to: number }
   | { t: 'gameOver'; winner: number | null };
 
 export type ApplyResult = { ok: true; state: GameState; events: GameEvent[] } | { ok: false; error: string };

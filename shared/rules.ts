@@ -302,6 +302,26 @@ function run(s: GameState, a: Action, rng: Rng, ev: GameEvent[]): void {
       return afterLanding(s, ev);
     }
 
+    case 'ride': {
+      needTurn(s, a.by);
+      needPhase(s, 'rail');
+      const ph = s.phase as Extract<Phase, { t: 'rail' }>;
+      if (!railTargets(s, a.by, ph.square).includes(a.to)) fail('You cannot ride to that railroad');
+      const p = cur(s);
+      p.pos = a.to;
+      s.upgradeUsed = false;
+      s.moved = true;
+      ev.push({ t: 'rail', player: p.id, from: ph.square, to: a.to });
+      // ลงทางรถไฟปลายทาง (ของเราเอง ไม่มีค่าเช่า) ไม่เสนอให้นั่งต่อ
+      if (land(s, ev, rng, { noRail: true })) afterLanding(s, ev);
+      return;
+    }
+
+    case 'skipRail':
+      needTurn(s, a.by);
+      needPhase(s, 'rail');
+      return afterLanding(s, ev);
+
     case 'auction': {
       needTurn(s, a.by);
       needPhase(s, 'buy');
@@ -529,7 +549,14 @@ function moveTo(s: GameState, ev: GameEvent[], p: PlayerState, to: number, colle
 }
 
 /** จัดการช่องที่ยืนอยู่. true = จบแล้วไปต่อได้, false = มี phase รอ (buy / debt) */
-function land(s: GameState, ev: GameEvent[], rng: Rng, opts: { rentMult?: number; utilityTen?: boolean }): boolean {
+/** ทางรถไฟอื่นของ id ที่นั่งไปได้จากช่อง from (ทั้งต้นทางและปลายทางต้องเป็นของ id และไม่ได้จำนอง). ว่าง = ไม่มีให้เลือก */
+export function railTargets(s: GameState, id: number, from: number): number[] {
+  const ok = (i: number) => prop(s, i).owner === id && !prop(s, i).mortgaged;
+  if (square(from).kind !== 'railroad' || !ok(from)) return [];
+  return RAILROADS.filter((r) => r !== from && ok(r));
+}
+
+function land(s: GameState, ev: GameEvent[], rng: Rng, opts: { rentMult?: number; utilityTen?: boolean; noRail?: boolean }): boolean {
   const p = cur(s);
   const sq = square(p.pos);
   switch (sq.kind) {
@@ -548,6 +575,10 @@ function land(s: GameState, ev: GameEvent[], rng: Rng, opts: { rentMult?: number
       const pr = prop(s, p.pos);
       if (pr.owner === null) {
         s.phase = { t: 'buy', square: p.pos };
+        return false;
+      }
+      if (pr.owner === p.id && !opts.noRail && railTargets(s, p.id, p.pos).length > 0) {
+        s.phase = { t: 'rail', square: p.pos };
         return false;
       }
       if (pr.owner === p.id || pr.mortgaged) return true;

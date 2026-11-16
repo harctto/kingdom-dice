@@ -49,6 +49,9 @@ export class GameView {
     this.scene.onTileHover = (i, x, y) => this.hud.showTip(i, x, y);
     this.scene.onStep = () => sfx.step();
     this.scene.onJump = () => sfx.whoosh();
+    this.scene.onRailPlace = () => sfx.hammer();
+    this.scene.onTrainArrive = () => sfx.bell();
+    this.scene.onTrainGo = () => sfx.whoosh();
     this.scene.onMonopoly = (g, owner) => {
       const place = sqName(groupSquares(g)[0]!);
       const text = t('banner.monopoly', { name: this.name(owner), place });
@@ -140,7 +143,7 @@ export class GameView {
   private activityTarget(s: GameState): number | null {
     if (s.phase.t === 'over') return null;
     if (s.trade) return s.trade.get.props[0] ?? s.trade.give.props[0] ?? null;
-    if (s.phase.t === 'buy' || s.phase.t === 'auction' || s.phase.t === 'rent') return s.phase.square;
+    if (s.phase.t === 'buy' || s.phase.t === 'auction' || s.phase.t === 'rent' || s.phase.t === 'rail') return s.phase.square;
     return null;
   }
 
@@ -209,6 +212,13 @@ export class GameView {
         });
         break;
       }
+      case 'rail':
+        log(t('log.rail', { name: this.name(e.player), from: sqName(e.from), to: sqName(e.to) }), 'good');
+        this.hud.showPlace(t('place.rail'), '#8d8579');
+        await sc.rideRail(e.player, e.from, e.to);
+        this.hud.showPlace(sqName(e.to), this.placeColor(e.to));
+        await sleep(600);
+        break;
       case 'passGo':
         log(t('log.passGo', { name: this.name(e.player), amt: money(e.amount) }), 'good');
         sc.floatText(`+${money(e.amount)}`, 0, '#9be08a');

@@ -1,11 +1,12 @@
 import { SQUARES, groupSquares, square } from '../../../shared/board.ts';
 import type { GameActionMsg, PlayerInfo, RoomState } from '../../../shared/protocol.ts';
 import { DICE } from '../../../shared/dice.ts';
-import { buildBlocker, buildCost, buyPrice, buyoutPrice, jailFine, netWorth, sellValue, skillBlocker, skillTargets, standings, unmortgageCost, whoActs } from '../../../shared/rules.ts';
+import { buildBlocker, buildCost, buyPrice, buyoutPrice, jailFine, netWorth, railTargets, sellValue, skillBlocker, skillTargets, standings, unmortgageCost, whoActs } from '../../../shared/rules.ts';
 import type { DiceId, EventId, GameState, TradeSide } from '../../../shared/types.ts';
 import { h, toast } from '../dom.ts';
 import { sfx } from '../audio.ts';
 import { LANGS, getLang, onLang, setLang, sqName, t } from '../i18n.ts';
+import { renderDiceThumbs } from './diceModels.ts';
 import { DICE_EMOJI } from './diceUi.ts';
 import { EMBLEM, icon, type IconName } from './icons.ts';
 import { GROUP_COLORS, seatStyle } from './layout.ts';
@@ -27,7 +28,7 @@ export interface HudOptions {
 
 const money = (n: number) => `$${n}`;
 
-const HIDE_DOCK = new Set(['roll', 'payJail', 'useJailCard', 'buy', 'decline', 'auction', 'bid', 'pass', 'payRent', 'payDebt', 'endTurn', 'bankrupt', 'acceptTrade', 'rejectTrade', 'cancelTrade', 'useSkill']);
+const HIDE_DOCK = new Set(['ride', 'skipRail', 'roll', 'payJail', 'useJailCard', 'buy', 'decline', 'auction', 'bid', 'pass', 'payRent', 'payDebt', 'endTurn', 'bankrupt', 'acceptTrade', 'rejectTrade', 'cancelTrade', 'useSkill']);
 
 /** ไอคอนสกิล (ปุ่มในแผงล่าง) และอีโมจิประจำอีเวนต์/สกิล (ป้ายบนแบนเนอร์ / ชิปอีเวนต์) */
 const DICE_ICON: Partial<Record<DiceId, IconName>> = { twin: 'dice', loaded: 'dice', shield: 'shield', thief: 'bag', frost: 'chain', swap: 'swap' };
@@ -65,6 +66,10 @@ export class Hud {
   private timerEl = h('div', { class: 'turn-timer' });
   private clockEl = h('div', { class: 'game-clock' });
   private chipEl = h('div', { class: 'round-chip' });
+  /** แผงลูกเต๋าของทุกคน (ด้านขวาใต้ Chronicles): รูปโมเดลลูกเต๋า + เลขเทิร์นที่เหลือทับรูป + ชี้ดูความสามารถ */
+  private diceRack = h('div', { class: 'dice-rack' });
+  private diceThumbs: Map<DiceId, string> | null = null;
+  private thumbsAsked = false;
   /** กำลังเลือกตัวเลือกของลูกเต๋าที่กดใช้ (แผงล่างแสดงรายชื่อผู้เล่น / ปุ่มแต้ม 1-6) */
   private skillPick: 'player' | 'value' | null = null;
   private clockStart: number | null = null;
@@ -136,7 +141,7 @@ export class Hud {
       tool('t-cam', () => t('hud.camera'), () => this.o.resetCamera?.()),
       tool('t-gear', () => t('modal.menu'), () => this.open({ t: 'menu' })),
     );
-    const chron = h('div', { class: 'chron' }, h('div', { class: 'chron-sign' }, this.chronTitle), h('div', { class: 'chron-scroll' }, this.logBody));
+    const chron = h('div', { class: 'chron' }, h('div', { class: 'chron-sign' }, this.chronTitle), h('div', { class: 'chron-scroll' }, this.logBody), this.diceRack);
     this.el = h('div', { class: 'hud' }, this.banners, tools, chron, this.turnBanner, this.placePop, this.dicePop, this.cardPop, this.dock, this.timerEl, this.clockEl, this.chipEl, this.ping, this.tip, this.modal);
     this.offLang = onLang(() => {
       this.syncAutoBtn();
@@ -337,6 +342,7 @@ export class Hud {
     if (!s) return;
     this.renderChip(s);
     this.renderBanners(s);
+    this.renderRack(s);
     this.renderDock(s);
     this.renderModal(s);
   }
@@ -358,6 +364,38 @@ export class Hud {
     }
     this.chipEl.replaceChildren(...kids);
     this.chipEl.classList.add('show');
+  }
+
+  private renderRack(s: GameState): void {
+    if (!this.thumbsAsked) {
+      this.thumbsAsked = true;
+      void renderDiceThumbs().then((m) => {
+        this.diceThumbs = m;
+        if (this.state) this.renderRack(this.state);
+      });
+    }
+    const list = s.players.filter((p) => p.dice);
+    this.diceRack.classList.toggle('show', list.length > 0);
+    if (!list.length) return void this.diceRack.replaceChildren();
+    const items = list.map((p) => {
+      const id = p.dice!;
+      const info = DICE[id];
+      const st = seatStyle(p.id);
+      const name = t(`dice.${id}.name`);
+      const who = this.name(p.id);
+      const status = info.kind === 'passive' ? t('rack.passive') : p.cooldown > 0 ? t('rack.cooldown', { n: p.cooldown }) : t('rack.ready');
+      const thumb = this.diceThumbs?.get(id);
+      const ready = info.kind === 'active' && p.cooldown === 0 && !p.bankrupt;
+      return h(
+        'div',
+        { class: `dr-item${p.bankrupt ? ' out' : ''}${p.id === s.current ? ' turn' : ''}${ready ? ' ready' : ''}`, tabindex: '0', style: `--c:${st.css}` },
+        thumb ? h('img', { src: thumb, alt: name, draggable: 'false' }) : h('span', { class: 'dr-emoji' }, DICE_EMOJI[id]),
+        p.cooldown > 0 && !p.bankrupt ? h('b', { class: 'dr-cd' }, String(p.cooldown)) : null,
+        h('span', { class: 'dr-who' }, who),
+        h('div', { class: 'dr-tip', role: 'tooltip' }, h('b', {}, `${DICE_EMOJI[id]} ${name}`), h('span', {}, t(`dice.${id}.desc`)), h('small', {}, `${who} · ${status}`)),
+      );
+    });
+    this.diceRack.replaceChildren(h('div', { class: 'dr-title' }, t('rack.title')), h('div', { class: 'dr-grid' }, ...items));
   }
 
   private renderBanners(s: GameState): void {
@@ -466,6 +504,13 @@ export class Hud {
         kids.push(this.skillBtn(s));
         const offer = this.offerRow(s, ph.square);
         if (offer) kids.push(offer);
+        break;
+      }
+      case 'rail': {
+        // ลงทางรถไฟของตัวเองและมีทางรถไฟอื่นของเรา: เลือกนั่งไปอีกที่ หรืออยู่ที่เดิม
+        kids.push(h('div', { class: 'dock-note' }, t('hud.railAsk')));
+        railTargets(s, cur.id, ph.square).forEach((to, k) => kids.push(this.plank(t('hud.rideTo', { place: sqName(to) }), () => this.act({ t: 'ride', to }), { seal: k === 0, big: k === 0, variant: k === 0 ? undefined : 'iron', icon: 'next' })));
+        kids.push(this.plank(t('hud.railStay'), () => this.act({ t: 'skipRail' }), { icon: 'close' }));
         break;
       }
       case 'roll':

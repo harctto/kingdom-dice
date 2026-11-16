@@ -41,6 +41,10 @@ function parseAction(a: unknown): GameActionMsg | null {
     case 'cancelTrade':
     case 'forfeit':
       return { t: a.t };
+    case 'skipRail':
+      return { t: 'skipRail' };
+    case 'ride':
+      return SQUARE(a.to) ? { t: 'ride', to: a.to } : null;
     case 'bid':
       return isInt(a.amount) && a.amount >= 0 && a.amount <= 1_000_000 ? { t: 'bid', amount: a.amount } : null;
     case 'build':

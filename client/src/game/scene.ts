@@ -10,6 +10,7 @@ import { SQUARES, groupSquares } from '../../../shared/board.ts';
 import type { DiceId, Group, GameState } from '../../../shared/types.ts';
 import { animationClips, characterModel, fit, hexModel, shadowed } from './assets.ts';
 import { buildDie } from './diceModels.ts';
+import { buildStation } from './stations.ts';
 import { HALF, SC, SIDE_D, TILE_H, seatStyle, tilePlace } from './layout.ts';
 import { buildDecor, grassMaterial } from './decor.ts';
 import { paintTile, resetTileSizes } from './tileTexture.ts';
@@ -124,6 +125,10 @@ export class GameScene {
   onTileHover: (square: number | null, x: number, y: number) => void = () => {};
   onStep: () => void = () => {};
   onJump: () => void = () => {};
+  /** ราง 1 ท่อนหล่นถึงพื้น / รถไฟหล่นลงมา / รถไฟออกวิ่ง (ไว้ใส่เสียง) */
+  onRailPlace: () => void = () => {};
+  onTrainArrive: () => void = () => {};
+  onTrainGo: () => void = () => {};
   /** ชุดสีใครบางคนครบ (ค่าเช่า ×2) เมื่อ sync แบบมีแอนิเมชัน */
   onMonopoly: (group: Group, owner: number) => void = () => {};
 
@@ -352,27 +357,35 @@ export class GameScene {
   }
 
   private async buildScenery(): Promise<void> {
-    // หมู่บ้านกลางบอร์ด: อาคาร 4 สีที่มุมในสนาม
+    // หมู่บ้านกลางบอร์ด: อาคาร 4 หลังที่มุมในสนาม (บ่อน้ำ/โรงตีเหล็ก/บ้านเขียว/เต็นท์ตรงกลางด้านถูกลบออกตามคำขอ)
     const inner = HALF - SIDE_D - 2.0;
     const village: [string, number, number, number][] = [
       ['building_church_blue', -inner, -inner, 0.7],
       ['building_tavern_red', inner, -inner, -0.7],
       ['building_windmill_green', -inner, inner, 2.4],
       ['building_market_yellow', inner, inner, -2.4],
-      ['building_well_blue', 0, -inner - 0.2, 0],
-      ['building_blacksmith_red', inner + 0.1, 0.2, -Math.PI / 2],
-      ['building_home_B_green', -inner - 0.1, 0.2, Math.PI / 2],
-      ['tent', 0.2, inner + 0.1, Math.PI],
     ];
     await Promise.all(
       village.map(async ([name, x, z, rot]) => {
-        const m = fit(await hexModel(name), (name === 'tent' ? 1.4 : name.includes('well') ? 1.3 : 2.5) * SC);
+        const m = fit(await hexModel(name), 2.5 * SC);
         m.position.set(x, 0.12, z);
         m.rotation.y = rot;
         shadowed(m);
         this.scene.add(m);
       }),
     );
+
+    // สถานีรถไฟเล็ก ๆ หน้าช่องทางรถไฟแต่ละช่อง: วางเยื้องไปข้างแนวรางกลางช่อง (ไม่บังรางที่เสกตอนนั่งรถ) หันประตูเข้าหาราง
+    for (const [sq, side] of [[5, 1], [15, -1], [25, 1], [35, -1]] as const) {
+      const p = tilePlace(sq);
+      const n = Math.abs(p.z) > Math.abs(p.x) ? new THREE.Vector3(0, 0, -Math.sign(p.z)) : new THREE.Vector3(-Math.sign(p.x), 0, 0); // ทิศเข้ากลางบอร์ด
+      const lateral = new THREE.Vector3(-n.z, 0, n.x).multiplyScalar(side);
+      const st = buildStation(sq);
+      st.scale.setScalar(1.25);
+      st.position.set(p.x, 0.12, p.z).addScaledVector(n, p.d / 2 + 1.05).addScaledVector(lateral, 1.65);
+      st.rotation.y = Math.atan2(-lateral.x, -lateral.z);
+      this.scene.add(st);
+    }
 
     this.clouds = await buildDecor(this.scene);
   }
@@ -548,6 +561,259 @@ export class GameScene {
     p.root.position.y = TILE_H;
     this.faceCenter(p);
     this.play(p, 'Idle_A');
+  }
+
+  // ---------- ทางรถไฟ: เสกรางจากฟ้าต่อกันไปจนถึงปลายทาง แล้วขึ้นรถไป ----------
+  private railKit: Record<'steel' | 'wood' | 'ballast' | 'body' | 'trim' | 'dark' | 'coal', THREE.MeshStandardMaterial> | null = null;
+
+  private rails(): NonNullable<GameScene['railKit']> {
+    this.railKit ??= {
+      steel: new THREE.MeshStandardMaterial({ color: '#c9ced6', metalness: 0.7, roughness: 0.35 }),
+      wood: new THREE.MeshStandardMaterial({ color: '#7a4a26', roughness: 0.9 }),
+      ballast: new THREE.MeshStandardMaterial({ color: '#8d8579', roughness: 1 }),
+      body: new THREE.MeshStandardMaterial({ color: '#b8322a', roughness: 0.5 }),
+      trim: new THREE.MeshStandardMaterial({ color: '#e8b73e', metalness: 0.5, roughness: 0.4 }),
+      dark: new THREE.MeshStandardMaterial({ color: '#2b2d33', metalness: 0.3, roughness: 0.6 }),
+      coal: new THREE.MeshStandardMaterial({ color: '#17181b', roughness: 1 }),
+    };
+    return this.railKit;
+  }
+
+  /** จุดปลายรางของช่อง: ขอบด้านในของช่องทางรถไฟ (ถอยเข้าในช่องนิดหน่อย) ที่ระดับพื้น */
+  private railEnd(square: number): THREE.Vector3 {
+    const p = tilePlace(square);
+    const n = Math.abs(p.z) > Math.abs(p.x) ? new THREE.Vector3(0, 0, Math.sign(p.z)) : new THREE.Vector3(Math.sign(p.x), 0, 0);
+    return new THREE.Vector3(p.x, 0, p.z).addScaledVector(n, -(p.d / 2 - 0.3));
+  }
+
+  /** หัวรถจักรไอน้ำ + ตู้ถ่าน (หันหน้าไปทาง +z); rider = จุดที่คนนั่ง (บนตู้ถ่าน) */
+  private buildTrain(): { root: THREE.Group; wheels: THREE.Mesh[]; chimney: THREE.Vector3; rider: THREE.Vector3 } {
+    const m = this.rails();
+    const root = new THREE.Group();
+    const wheels: THREE.Mesh[] = [];
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      root.add(mesh);
+      return mesh;
+    };
+    const boiler = add(new THREE.CylinderGeometry(0.36, 0.36, 1.3, 20), m.body, 0, 0.78, 0.55);
+    boiler.rotation.x = Math.PI / 2;
+    const front = add(new THREE.CylinderGeometry(0.37, 0.37, 0.08, 20), m.trim, 0, 0.78, 1.22);
+    front.rotation.x = Math.PI / 2;
+    add(new THREE.CylinderGeometry(0.11, 0.15, 0.5, 14), m.dark, 0, 1.3, 0.95);
+    add(new THREE.CylinderGeometry(0.2, 0.11, 0.1, 14), m.trim, 0, 1.58, 0.95);
+    add(new THREE.SphereGeometry(0.16, 12, 8), m.trim, 0, 1.18, 0.4);
+    add(new THREE.BoxGeometry(0.86, 1.0, 0.85), m.body, 0, 0.9, -0.45);
+    add(new THREE.BoxGeometry(1.0, 0.1, 1.0), m.dark, 0, 1.45, -0.45);
+    add(new THREE.BoxGeometry(0.9, 0.18, 2.9), m.dark, 0, 0.36, -0.2);
+    add(new THREE.BoxGeometry(0.7, 0.3, 0.3), m.trim, 0, 0.32, 1.5);
+    add(new THREE.BoxGeometry(0.9, 0.5, 1.0), m.dark, 0, 0.7, -1.7);
+    add(new THREE.BoxGeometry(0.74, 0.18, 0.84), m.coal, 0, 1.02, -1.7);
+    add(new THREE.BoxGeometry(0.2, 0.08, 0.5), m.dark, 0, 0.55, -1.0);
+    const wheelGeo = new THREE.CylinderGeometry(0.25, 0.25, 0.1, 18);
+    for (const z of [1.0, 0.35, -0.5, -1.4, -2.0]) {
+      for (const x of [-0.5, 0.5]) {
+        const w = add(wheelGeo, m.steel, x, 0.26, z);
+        w.rotation.z = Math.PI / 2;
+        wheels.push(w);
+      }
+    }
+    root.traverse((o) => ((o.castShadow = true), (o.receiveShadow = true)));
+    return { root, wheels, chimney: new THREE.Vector3(0, 1.7, 0.95), rider: new THREE.Vector3(0, 1.1, -1.7) };
+  }
+
+  /** นั่งรถไฟจากทางรถไฟ from ไป to: เสกรางจากฟ้าต่อกันไปทีละท่อน → รถไฟลงมา → ตัวหมากกระโดดขึ้น → วิ่ง → กระโดดลง → เก็บราง */
+  async rideRail(id: number, from: number, to: number): Promise<void> {
+    const piece = this.pieces.get(id);
+    if (!piece) return;
+    const m = this.rails();
+    const a = this.railEnd(from);
+    const b = this.railEnd(to);
+    // เส้นทาง: คู่ตรงข้ามกัน = ตรง; คู่ข้างกัน = โค้งเว้าเข้าหากลางบอร์ด (ออกจากช่องตั้งฉากกับขอบ เข้าช่องปลายทางตั้งฉากกับขอบ ไม่ชนอาคารที่มุมสนาม)
+    const inward = (sq: number): THREE.Vector3 => {
+      const q = tilePlace(sq);
+      return Math.abs(q.z) > Math.abs(q.x) ? new THREE.Vector3(0, 0, -Math.sign(q.z)) : new THREE.Vector3(-Math.sign(q.x), 0, 0);
+    };
+    const nA = inward(from);
+    const straight = nA.dot(inward(to)) < -0.5;
+    const ctrl = straight ? a.clone().add(b).multiplyScalar(0.5) : Math.abs(nA.z) > 0.5 ? new THREE.Vector3(a.x, 0, b.z) : new THREE.Vector3(b.x, 0, a.z);
+    const curve = new THREE.QuadraticBezierCurve3(a, ctrl, b);
+    const len = curve.getLength();
+    const at = (s: number): THREE.Vector3 => curve.getPointAt(Math.min(1, Math.max(0, s / len)));
+    const yawAt = (s: number): number => {
+      const d = curve.getTangentAt(Math.min(1, Math.max(0, s / len)));
+      return Math.atan2(d.x, d.z);
+    };
+    let curYaw = yawAt(0);
+    const n = Math.max(2, Math.ceil(len / (straight ? 1.2 : 0.65)));
+    const seg = len / n;
+    const segLen = seg + (straight ? 0.02 : 0.16); // โค้ง: ต่อให้ซ้อนกันเล็กน้อย ไม่ให้เห็นรอยแยกด้านนอกโค้ง
+    const geos = {
+      ballast: new THREE.BoxGeometry(1.5, 0.2, segLen),
+      sleeper: new THREE.BoxGeometry(1.25, 0.06, 0.16),
+      rail: new THREE.BoxGeometry(0.09, 0.1, segLen),
+    };
+    const track = new THREE.Group();
+    this.scene.add(track);
+    const segs: THREE.Group[] = [];
+    for (let i = 0; i < n; i++) {
+      const g = new THREE.Group();
+      const part = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(x, y, z);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        g.add(mesh);
+      };
+      part(geos.ballast, m.ballast, 0, 0.2, 0);
+      for (let k = -1; k <= 1; k++) part(geos.sleeper, m.wood, 0, 0.33, (k * seg) / 3);
+      part(geos.rail, m.steel, -0.45, 0.4, 0);
+      part(geos.rail, m.steel, 0.45, 0.4, 0);
+      g.position.copy(at(seg * (i + 0.5)));
+      g.rotation.y = yawAt(seg * (i + 0.5));
+      g.visible = false;
+      track.add(g);
+      segs.push(g);
+    }
+    const SKY = 16;
+    const RAIL_Y = 0.45; // ระดับหัวราง (ล้อรถไฟวางบนนี้)
+    const bounce = (u: number) => {
+      const n1 = 7.5625;
+      const d1 = 2.75;
+      if (u < 1 / d1) return n1 * u * u;
+      if (u < 2 / d1) return n1 * (u -= 1.5 / d1) * u + 0.75;
+      if (u < 2.5 / d1) return n1 * (u -= 2.25 / d1) * u + 0.9375;
+      return n1 * (u -= 2.625 / d1) * u + 0.984375;
+    };
+
+    // 1) รางหล่นจากฟ้าทีละท่อน เรียงจากต้นทางไปปลายทาง
+    const drop = 420;
+    const stagger = Math.min(90, 1500 / n);
+    const landed = new Set<number>();
+    await this.tween(stagger * (n - 1) + drop, (k) => {
+      const now = k * (stagger * (n - 1) + drop);
+      segs.forEach((g, i) => {
+        const u = Math.min(1, Math.max(0, (now - i * stagger) / drop));
+        g.visible = u > 0;
+        g.position.y = SKY * (1 - bounce(u));
+        if (u >= 1 && !landed.has(i)) {
+          landed.add(i);
+          this.onRailPlace();
+        }
+      });
+    });
+
+    // 2) รถไฟหล่นลงมาที่ต้นทาง
+    const train = this.buildTrain();
+    const trainScale = 1.1;
+    train.root.scale.setScalar(trainScale);
+    train.root.position.copy(a).setY(RAIL_Y + SKY * 0.6);
+    train.root.rotation.y = curYaw;
+    this.scene.add(train.root);
+    await this.tween(450, (k) => (train.root.position.y = RAIL_Y + SKY * 0.6 * (1 - bounce(k))));
+    this.onTrainArrive();
+    await this.wait(250);
+
+    const rider = () => {
+      const o = train.rider.clone().multiplyScalar(trainScale).applyAxisAngle(new THREE.Vector3(0, 1, 0), curYaw);
+      return train.root.position.clone().add(o);
+    };
+    const hop = async (target: () => THREE.Vector3, ms: number, height: number) => {
+      const p0 = piece.root.position.clone();
+      this.onJump();
+      this.play(piece, 'Jump_Full_Short', { once: true });
+      await this.tween(ms, (k) => {
+        piece.root.position.lerpVectors(p0, target(), ease(k));
+        piece.root.position.y += Math.sin(k * Math.PI) * height;
+      });
+    };
+
+    await this.followWhile(id, async () => {
+      // 3) ขึ้นรถ
+      const toTrain = rider().sub(piece.root.position);
+      piece.root.rotation.y = Math.atan2(toTrain.x, toTrain.z);
+      await hop(rider, 750, 1.8 * SC);
+      piece.root.rotation.y = curYaw;
+      this.play(piece, piece.actions.has('Sit_Floor_Idle') ? 'Sit_Floor_Idle' : 'Idle_A');
+      await this.wait(250);
+
+      // 4) วิ่งไปตามราง (ล้อหมุน ควันพุ่งจากปล่อง)
+      const puffGeo = new THREE.SphereGeometry(0.22, 10, 8);
+      let nextPuff = 0;
+      const smoke = (): void => {
+        const mat = new THREE.MeshBasicMaterial({ color: '#f1efe9', transparent: true, opacity: 0.85, depthWrite: false });
+        const puff = new THREE.Mesh(puffGeo, mat);
+        puff.position.copy(train.chimney).multiplyScalar(trainScale).applyAxisAngle(new THREE.Vector3(0, 1, 0), curYaw).add(train.root.position);
+        this.scene.add(puff);
+        void this.tween(1000, (k) => {
+          puff.position.y += 0.02;
+          puff.scale.setScalar(1 + k * 2.2);
+          mat.opacity = 0.85 * (1 - k);
+        }).then(() => {
+          this.scene.remove(puff);
+          mat.dispose();
+        });
+      };
+      this.onTrainGo();
+      const ride = Math.min(3400, Math.max(1900, len * 130));
+      let last = 0;
+      await this.tween(ride, (k) => {
+        const u = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+        const s = u * len;
+        train.root.position.copy(at(s)).setY(RAIL_Y);
+        // หันตามโค้ง: ใช้ทิศจากจุดหลังรถ→หน้ารถ (กลางตัวรถ) ไม่ใช่เส้นสัมผัสที่จุดเดียว
+        const p0 = at(s - 1.2);
+        const p1 = at(s + 1.2);
+        if (p1.distanceToSquared(p0) > 1e-4) curYaw = Math.atan2(p1.x - p0.x, p1.z - p0.z);
+        train.root.rotation.y = curYaw;
+        piece.root.rotation.y = curYaw;
+        piece.root.position.copy(rider());
+        const turn = (u - last) * len * 3;
+        last = u;
+        for (const w of train.wheels) w.rotation.x += turn;
+        if (k * ride >= nextPuff) {
+          nextPuff = k * ride + 130;
+          smoke();
+        }
+      });
+      train.root.position.copy(b).setY(RAIL_Y);
+      train.root.rotation.y = curYaw = yawAt(len);
+      piece.root.position.copy(rider());
+
+      // 5) ลงรถไปยืนที่ช่องปลายทาง
+      const out = this.slotPos(to, piece.slot);
+      const toOut = out.clone().sub(piece.root.position);
+      piece.root.rotation.y = Math.atan2(toOut.x, toOut.z);
+      await this.wait(200);
+      await hop(() => out, 800, 1.8 * SC);
+      piece.square = to;
+      this.faceCenter(piece);
+      this.play(piece, 'Idle_A');
+      puffGeo.dispose();
+
+      // 6) เก็บราง: รถไฟหดหาย รางลอยกลับขึ้นฟ้าย้อนจากปลายทางมาต้นทาง
+      const gone = this.tween(400, (k) => train.root.scale.setScalar(trainScale * (1 - ease(k)) + 0.001));
+      const lift = 320;
+      const st = Math.min(45, 700 / n);
+      void this.tween(st * (n - 1) + lift, (k) => {
+        const now = k * (st * (n - 1) + lift);
+        segs.forEach((g, i) => {
+          const u = Math.min(1, Math.max(0, (now - (n - 1 - i) * st) / lift));
+          g.position.y = SKY * u * u;
+          g.visible = u < 1;
+        });
+      }).then(() => {
+        this.scene.remove(track);
+        this.scene.remove(train.root);
+        Object.values(geos).forEach((g) => g.dispose());
+        train.root.traverse((o) => {
+          if (o instanceof THREE.Mesh) o.geometry.dispose();
+        });
+      });
+      await gone;
+      await this.wait(500);
+    });
   }
 
   async react(id: number, name: 'Cheering' | 'Hit_A' | 'Interact' | 'Waving' | 'Death_A', ms = 1400): Promise<void> {

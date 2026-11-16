@@ -89,6 +89,7 @@ async function ensureGameView(first: GameState, firstTurnMs?: number): Promise<v
     if (!room || room.state === 'lobby') return; // ออกจากเกมระหว่างโหลด
     const view = new GameView({ me, ...(room.match ? { match: true } : {}), send: (a) => net.send({ t: 'act', a }), rematch: () => net.send({ t: 'rematch' }), leave, getPing: () => net.latency, ...(import.meta.env.DEV ? { devEnd: () => net.send({ t: 'dev', a: 'end' }) } : {}) });
     gv = view;
+    if (import.meta.env.DEV) (window as unknown as { __view?: GameView }).__view = view; // ตัวช่วยดีบัก (dev เท่านั้น)
     document.getElementById('app')?.classList.add('game-mode');
     mount(view.el);
     view.setRoom(room.players as PlayerInfo[], room.state, room.host);

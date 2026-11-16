@@ -13,6 +13,7 @@ import {
   publicState,
   rentFor,
   seededRng,
+  railTargets,
   skillBlocker,
   skillTargets,
   standings,
@@ -254,6 +255,48 @@ describe('rent', () => {
     assert.equal(rentFor(s, 5, 0), 50);
     own(s, 1, 25, 35);
     assert.equal(rentFor(s, 5, 0), 200);
+  });
+  it('landing on own railroad with another own railroad offers a free ride (or not)', () => {
+    const s = setup();
+    own(s, 0, 5, 25);
+    at(s, 0, 1);
+    const r = rollRaw(s, 1, 3).state; // 1 + 4 = 5 (ไม่เบิ้ล)
+    assert.deepEqual(r.phase, { t: 'rail', square: 5 });
+    assert.equal(whoActs(r)[0], 0);
+    reject(r, { t: 'ride', by: 0, to: 15 }, /cannot ride/); // 15 ไม่ใช่ของเรา
+    reject(r, { t: 'ride', by: 0, to: 5 }, /cannot ride/);
+    reject(r, { t: 'endTurn', by: 0 }, /Not allowed/);
+    const ride = act(r, { t: 'ride', by: 0, to: 25 });
+    assert.equal(player(ride.state, 0).pos, 25);
+    assert.equal(player(ride.state, 0).cash, 1500, 'riding is free and pays no Go salary');
+    assert.ok(ride.events.some((e) => e.t === 'rail' && e.from === 5 && e.to === 25));
+    assert.equal(ride.state.phase.t, 'end', 'no second ride offer at the destination');
+    const skip = act(r, { t: 'skipRail', by: 0 });
+    assert.equal(player(skip.state, 0).pos, 5);
+    assert.equal(skip.state.phase.t, 'end');
+  });
+  it('no ride offer with a single railroad, a mortgaged one, or on someone else\'s', () => {
+    const one = setup();
+    own(one, 0, 5);
+    at(one, 0, 1);
+    assert.equal(rollRaw(one, 1, 3).state.phase.t, 'end');
+    const mort = setup();
+    own(mort, 0, 5, 25);
+    mort.props[25]!.mortgaged = true;
+    at(mort, 0, 1);
+    assert.equal(rollRaw(mort, 1, 3).state.phase.t, 'end');
+    const theirs = setup();
+    own(theirs, 1, 5, 25);
+    at(theirs, 0, 1);
+    assert.equal(rollRaw(theirs, 1, 3).state.phase.t, 'rent');
+  });
+  it('a ride keeps the doubles roll-again', () => {
+    const s = setup();
+    own(s, 0, 5, 35);
+    at(s, 0, 1);
+    const r = rollRaw(s, 2, 2).state; // doubles
+    const ride = act(r, { t: 'ride', by: 0, to: 35 }).state;
+    assert.equal(ride.phase.t, 'roll');
   });
   it('utility rent is 4x or 10x the dice', () => {
     const s = setup();
@@ -972,6 +1015,10 @@ describe('random play keeps the rules consistent', () => {
         return rng.int(4) === 0 && p.cash > s.phase.bid + 1 ? { t: 'bid', by, amount: s.phase.bid + 1 } : { t: 'pass', by };
       case 'rent':
         return { t: 'payRent', by };
+      case 'rail': {
+        const to = railTargets(s, by, s.phase.square);
+        return rng.int(2) === 0 ? { t: 'ride', by, to: to[rng.int(to.length)]! } : { t: 'skipRail', by };
+      }
       case 'debt': {
         const mortgageable = s.props.findIndex(
           (pr, i) => pr.owner === by && !pr.mortgaged && pr.houses === 0 && SQUARES[i]!.mortgage !== undefined && !groupHasHouses(s, i),
