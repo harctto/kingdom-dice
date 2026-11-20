@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { BOARD_SIZE, SQUARES, groupSquares } from './board.ts';
-import { CHANCE, CHEST, deckCards } from './cards.ts';
+import { CHANCE, CHEST, DOOM_ID, DOOM_ODDS, cardOf, deckCards } from './cards.ts';
 import {
   JAIL_FINE,
   buildBlocker,
@@ -110,11 +110,20 @@ describe('board and cards data', () => {
       assert.deepEqual([...sq.rent!], [...sq.rent!].sort((a, b) => a - b), sq.name);
     }
   });
-  it('each deck has 16 cards with exactly one jail card', () => {
+  it('each deck has 20 cards with exactly one jail card and no doom card in the cycle', () => {
     for (const deck of [CHANCE, CHEST]) {
-      assert.equal(deck.length, 16);
+      assert.equal(deck.length, 20);
       assert.equal(deck.filter((c) => c.effect.k === 'jailCard').length, 1);
+      assert.equal(deck.filter((c) => c.effect.k === 'doom').length, 0);
+      assert.deepEqual(deck.map((c) => c.id), deck.map((_, i) => i));
     }
+  });
+  it('each deck has one doom card with the id right after the normal cards', () => {
+    for (const d of ['chance', 'chest'] as const) {
+      assert.equal(DOOM_ID, deckCards(d).length);
+      assert.equal(cardOf(d, DOOM_ID).effect.k, 'doom');
+    }
+    assert.equal(DOOM_ODDS, 100);
   });
 });
 
@@ -568,7 +577,7 @@ describe('cards', () => {
     const r = roll(s, 3, 4).state;
     assert.deepEqual(player(r, 0).jailCards, ['chance']);
     assert.ok(!r.chance.includes(id));
-    assert.equal(r.chance.length, 15);
+    assert.equal(r.chance.length, CHANCE.length - 1);
   });
   it('drawn cards go to the bottom of the deck', () => {
     const s = onChance();
@@ -608,6 +617,192 @@ describe('cards', () => {
     assert.equal(player(r, 0).cash, 10);
     assert.equal(player(r, 1).cash, 1550);
     assert.equal(player(r, 2).cash, 1550);
+  });
+});
+
+describe('the 8 added cards (4 per deck)', () => {
+  const chance = () => {
+    const s = setup();
+    at(s, 0, 0);
+    return s; // roll [3,4] → square 7 (Chance)
+  };
+  const chest = () => {
+    const s = setup();
+    at(s, 0, 10);
+    return s; // roll [3,4] → square 17 (Community Chest)
+  };
+  it('chance: advance to Marvin Gardens', () => {
+    const s = chance();
+    top(s, 'chance', cardId('chance', 'advance', (e) => e.to === 29));
+    const r = roll(s, 3, 4).state;
+    assert.equal(player(r, 0).pos, 29);
+    assert.deepEqual(r.phase, { t: 'buy', square: 29 });
+  });
+  it('chance: raffle +$100, speeding fine -$75', () => {
+    const a = chance();
+    top(a, 'chance', cardId('chance', 'collect', (e) => e.amount === 100));
+    assert.equal(player(roll(a, 3, 4).state, 0).cash, 1600);
+    const b = chance();
+    top(b, 'chance', cardId('chance', 'pay', (e) => e.amount === 75));
+    assert.equal(player(roll(b, 3, 4).state, 0).cash, 1425);
+  });
+  it('chance: tournament bet collects $25 from everyone', () => {
+    const s = chance();
+    top(s, 'chance', cardId('chance', 'collectEach', (e) => e.amount === 25));
+    const r = roll(s, 3, 4).state;
+    assert.deepEqual([0, 1, 2].map((i) => player(r, i).cash), [1550, 1475, 1475]);
+  });
+  it('chest: sell armor +$75, castle wall repairs -$75', () => {
+    const a = chest();
+    top(a, 'chest', cardId('chest', 'collect', (e) => e.amount === 75));
+    assert.equal(player(roll(a, 3, 4).state, 0).cash, 1575);
+    const b = chest();
+    top(b, 'chest', cardId('chest', 'pay', (e) => e.amount === 75));
+    assert.equal(player(roll(b, 3, 4).state, 0).cash, 1425);
+  });
+  it('chest: charity banquet pays every other player $20', () => {
+    const s = chest();
+    top(s, 'chest', cardId('chest', 'payEach', (e) => e.amount === 20));
+    const r = roll(s, 3, 4).state;
+    assert.deepEqual([0, 1, 2].map((i) => player(r, i).cash), [1460, 1520, 1520]);
+  });
+  it('chest: trip to Pennsylvania Railroad', () => {
+    const s = chest();
+    top(s, 'chest', cardId('chest', 'advance', (e) => e.to === 15));
+    const r = roll(s, 3, 4).state;
+    assert.equal(player(r, 0).pos, 15);
+    assert.deepEqual(r.phase, { t: 'buy', square: 15 });
+  });
+});
+
+// ---------- การ์ดล้มละลาย ----------
+describe('doom card (bankruptcy dice)', () => {
+  /** int(DOOM_ODDS) = DOOM_ODDS-1 → การ์ดล้มละลายออก; int อื่น = 0 */
+  function doomRng(...d: number[]): Rng {
+    const q = [...d];
+    return {
+      die: () => {
+        const x = q.shift();
+        if (x === undefined) throw new Error('test ran out of scripted dice');
+        return x;
+      },
+      int: (n) => (n === DOOM_ODDS ? DOOM_ODDS - 1 : 0),
+    };
+  }
+  const go = (s: GameState, a: Action, ...d: number[]) => {
+    const r = applyAction(s, a, doomRng(...d));
+    if (!r.ok) throw new Error(`action ${JSON.stringify(a)} rejected: ${r.error}`);
+    return r;
+  };
+  const rejectDoom = (s: GameState, a: Action, pattern: RegExp, ...d: number[]) => {
+    const r = applyAction(s, a, doomRng(...d));
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.match(r.error, pattern);
+  };
+  /** ผู้เล่น 0 ทอย [3,4] ลงช่องไพ่ (chance = ช่อง 7, chest = ช่อง 17) แล้วจับได้การ์ดล้มละลาย */
+  const drawn = (deck: DeckName, n = 3) => {
+    const s = setup(n);
+    at(s, 0, deck === 'chance' ? 0 : 10);
+    return go(s, { t: 'roll', by: 0 }, 3, 4);
+  };
+
+  it('drawing it puts the player into the fate phase; the deck is untouched', () => {
+    for (const deck of ['chance', 'chest'] as const) {
+      const r = drawn(deck);
+      assert.deepEqual(r.state.phase, { t: 'fate', deck });
+      assert.equal(r.state.doomDrawn, true);
+      assert.equal(r.state[deck].length, 20);
+      assert.ok(r.events.some((e) => e.t === 'card' && e.deck === deck && e.id === DOOM_ID));
+      assert.deepEqual(whoActs(r.state), [0]);
+    }
+  });
+  it('nothing else can be done until the player rolls for fate', () => {
+    const { state } = drawn('chance');
+    rejectDoom(state, { t: 'endTurn', by: 0 }, /Not allowed now/);
+    rejectDoom(state, { t: 'roll', by: 0 }, /Not allowed now/, 1, 1);
+    rejectDoom(state, { t: 'rollFate', by: 1 }, /Not your turn/, 3, 4);
+  });
+  it('rollFate is only allowed in the fate phase', () => {
+    reject(setup(), { t: 'rollFate', by: 0 }, /Not allowed now/, 3, 4);
+  });
+  it('7 or more survives and collects $200 (7 is the boundary)', () => {
+    for (const [a, b] of [[3, 4], [6, 6], [1, 6]] as const) {
+      const { state } = drawn('chest');
+      const r = go(state, { t: 'rollFate', by: 0 }, a, b);
+      assert.equal(player(r.state, 0).bankrupt, false);
+      assert.equal(player(r.state, 0).cash, 1700);
+      assert.deepEqual(r.state.phase, { t: 'end' });
+      assert.deepEqual(r.events.find((e) => e.t === 'fate'), { t: 'fate', player: 0, dice: [a, b], survived: true, amount: 200 });
+    }
+  });
+  it('6 or less is bankruptcy: everything is wiped and the turn moves on', () => {
+    for (const [a, b] of [[3, 3], [1, 2], [1, 1], [2, 4]] as const) {
+      const s = setup(3);
+      at(s, 0, 0);
+      own(s, 0, 1, 3, 5);
+      s.props[1]!.houses = 2;
+      s.props[3]!.houses = 5;
+      s.props[5]!.mortgaged = true;
+      const supply = [s.houseSupply, s.hotelSupply];
+      player(s, 0).jailCards = ['chance'];
+      s.chance = s.chance.filter((x) => x !== cardId('chance', 'jailCard'));
+      const d = go(s, { t: 'roll', by: 0 }, 3, 4);
+      assert.equal(d.state.phase.t, 'fate');
+      const r = go(d.state, { t: 'rollFate', by: 0 }, a, b);
+      const me = player(r.state, 0);
+      assert.equal(me.bankrupt, true);
+      assert.equal(me.cash, 0);
+      assert.deepEqual(me.jailCards, []);
+      assert.ok(r.state.props.every((pr) => pr.owner !== 0), 'all property removed');
+      assert.ok([1, 3, 5].every((i) => r.state.props[i]!.owner === null && r.state.props[i]!.houses === 0 && !r.state.props[i]!.mortgaged));
+      assert.equal(r.state.houseSupply, supply[0]! + 2);
+      assert.equal(r.state.hotelSupply, supply[1]! + 1);
+      assert.ok(r.state.chance.includes(cardId('chance', 'jailCard')), 'jail card returned to the deck');
+      assert.deepEqual(r.state.eliminated, [0]);
+      assert.deepEqual(r.events.find((e) => e.t === 'fate'), { t: 'fate', player: 0, dice: [a, b], survived: false, amount: 0 });
+      assert.ok(r.events.some((e) => e.t === 'bankrupt' && e.player === 0 && e.to === null));
+      assert.equal(r.state.current, 1);
+      assert.deepEqual(r.state.phase, { t: 'roll' });
+    }
+  });
+  it('the player who busts in a 2-player game ends it', () => {
+    const { state } = drawn('chance', 2);
+    const r = go(state, { t: 'rollFate', by: 0 }, 1, 2);
+    assert.equal(r.state.phase.t, 'over');
+    assert.equal(r.state.winner, 1);
+  });
+  it('shows up at most once per game, across both decks', () => {
+    const s = drawn('chance').state;
+    const done = go(s, { t: 'rollFate', by: 0 }, 6, 6).state; // รอด
+    assert.equal(done.doomDrawn, true);
+    // ตา p1 ลงช่องไพ่อีกครั้ง ต่อให้ rng จะให้ออกอีกก็ไม่ออก
+    done.current = 1;
+    done.phase = { t: 'roll' };
+    at(done, 1, 10); // → ช่อง 17 (Chest)
+    const r = go(done, { t: 'roll', by: 1 }, 3, 4);
+    assert.notEqual(r.state.phase.t, 'fate');
+    const card = r.events.find((e) => e.t === 'card');
+    assert.ok(card && card.t === 'card' && card.id !== DOOM_ID);
+  });
+  it('never fires with a plain rng whose int() is always 0', () => {
+    const s = setup();
+    at(s, 0, 0);
+    const r = roll(s, 3, 4).state;
+    assert.equal(r.doomDrawn, false);
+    assert.notEqual(r.phase.t, 'fate');
+  });
+  it('turns up about once per 100 card draws', () => {
+    let hits = 0;
+    const N = 4000;
+    for (let seed = 1; seed <= N; seed++) {
+      const s = setup();
+      at(s, 0, 0);
+      const base = seededRng(seed);
+      const rng: Rng = { die: dice(3, 4).die, int: base.int };
+      const r = applyAction(s, { t: 'roll', by: 0 }, rng);
+      if (r.ok && r.state.doomDrawn) hits++;
+    }
+    assert.ok(hits >= 15 && hits <= 75, `doom hit ${hits}/${N} (expect ~${N / DOOM_ODDS})`);
   });
 });
 
@@ -1009,6 +1204,8 @@ describe('random play keeps the rules consistent', () => {
       case 'roll':
         if (p.inJail && p.cash > 300 && rng.int(2) === 0) return { t: 'payJail', by };
         return { t: 'roll', by };
+      case 'fate':
+        return { t: 'rollFate', by };
       case 'buy':
         return p.cash >= (SQUARES[s.phase.square]!.price as number) && rng.int(5) > 0 ? { t: 'buy', by } : { t: 'decline', by };
       case 'auction':
@@ -1062,7 +1259,7 @@ describe('random play keeps the rules consistent', () => {
       if (p.bankrupt) assert.equal(p.cash, 0);
     }
     const heldJail = s.players.reduce((n, p) => n + p.jailCards.length, 0);
-    assert.equal(s.chance.length + s.chest.length + heldJail, 32, 'cards conserved');
+    assert.equal(s.chance.length + s.chest.length + heldJail, CHANCE.length + CHEST.length, 'cards conserved');
   }
 
   it('plays 40 random games without errors or broken invariants', () => {
@@ -1223,12 +1420,12 @@ describe('dice: passive abilities', () => {
     const s = setup(3);
     give(s, 0, 'golden');
     at(s, 0, 38);
-    assert.equal(player(roll(s, 2, 2).state, 0).cash, 1500 + GO_SALARY + GOLDEN_BONUS);
+    assert.equal(player(roll(s, 1, 2).state, 0).cash, 1500 + GO_SALARY + GOLDEN_BONUS); // ช่อง 1 (ที่ว่าง) ไม่ใช่ช่องไพ่
     const f = setup(3);
     give(f, 0, 'golden');
     f.event = { id: 'festival', until: 9 };
     at(f, 0, 38);
-    assert.equal(player(roll(f, 2, 2).state, 0).cash, 1500 + GO_SALARY * 2 + GOLDEN_BONUS);
+    assert.equal(player(roll(f, 1, 2).state, 0).cash, 1500 + GO_SALARY * 2 + GOLDEN_BONUS);
   });
   it('luckySeven pays a bonus on a total of 7 only', () => {
     const s = setup(3);

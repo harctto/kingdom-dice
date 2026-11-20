@@ -47,6 +47,9 @@ describe('platform match room', () => {
     assert.equal(players.length, MAX_PLAYERS);
     assert.deepEqual(players.map((p) => p.bot), [false, false, true, true]);
     assert.deepEqual(players.slice(0, 2).map((p) => p.name), ['Real0', 'Real1']);
+    // บอทที่เติมให้ครบ 4 ที่นั่ง: ชื่อสุ่มแบบผู้เล่นจริง ไม่มีคำว่า Bot และไม่ซ้ำกันในแมตช์
+    assert.ok(players.filter((p) => p.bot).every((p) => !/bot/i.test(p.name)));
+    assert.equal(new Set(players.map((p) => p.name.toLowerCase())).size, MAX_PLAYERS);
   });
 
   it('nobody outside the roster can sit', () => {

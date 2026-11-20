@@ -24,6 +24,7 @@ export interface GameViewOptions {
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const money = (n: number) => `$${n}`;
 /** สีแบนเนอร์ของอีเวนต์ประจำรอบ */
+const FATE_ROLL_MS = 3400; // ทอยเต๋าการ์ดล้มละลายนานกว่าปกติ (850) ให้ลุ้น
 const EVENT_COLOR: Record<EventId, string> = { festival: '#ffd75a', boom: '#6fcf6a', drought: '#d9a441', bandits: '#c0392b' };
 
 /** ตัวคุมหน้าเกม: รับ state+events จาก server → เล่นแอนิเมชันตามลำดับ → อัปเดต HUD */
@@ -121,6 +122,9 @@ export class GameView {
               console.warn('animation failed', e);
             }
           }
+        } else {
+          // ข้ามแอนิเมชัน แต่บันทึกต้องครบ (ธุรกรรมทุกรายการยังต้องโชว์)
+          for (const e of events) this.logEvent(e);
         }
         await this.scene.endDiceCam();
         await this.scene.sync(state, !skip, true);
@@ -164,20 +168,107 @@ export class GameView {
     return GROUP_COLORS[sq.group ?? ''] ?? (sq.kind === 'gotojail' ? '#9b2d20' : '#c9922e');
   }
 
+  private logEvent(e: GameEvent): void {
+    const line = this.lineOf(e);
+    if (line) this.hud.log(line[0], line[1]);
+  }
+
+  /**
+   * บรรทัดในบันทึก (Chronicles) ของ event หนึ่ง: ใช้ทั้งตอนเล่นแอนิเมชันและตอนข้ามแอนิเมชันเพราะมีงานค้างคิว
+   * (ต้องเขียนครบเสมอ ไม่งั้นธุรกรรมของบอท เช่นค่าเช่าที่จ่ายให้เรา จะหายจากบันทึก)
+   */
+  private lineOf(e: GameEvent): [string, 'normal' | 'good' | 'bad'] | null {
+    const me = this.o.me;
+    const n = (id: number | null) => this.name(id);
+    switch (e.t) {
+      case 'turn':
+        return [t('log.turn', { name: n(e.player) }), 'normal'];
+      case 'roll': {
+        const [a, b] = e.dice;
+        return [`${t('log.roll', { name: n(e.player), a, b, s: a + b })}${a === b ? ` ${t('log.doubles')}` : ''}`, 'normal'];
+      }
+      case 'fate': {
+        const [a, b] = e.dice;
+        return [t('log.fate', { name: n(e.player), a, b, s: a + b }), e.survived ? 'good' : 'bad'];
+      }
+      case 'rail':
+        return [t('log.rail', { name: n(e.player), from: sqName(e.from), to: sqName(e.to) }), 'good'];
+      case 'passGo':
+        return [t('log.passGo', { name: n(e.player), amt: money(e.amount) }), 'good'];
+      case 'buy':
+        return [t('log.buy', { name: n(e.player), place: sqName(e.square), amt: money(e.price) }), 'good'];
+      case 'pay': {
+        // ธุรกรรมระหว่างผู้เล่น: เงินเข้าเรา = เขียวและบอกว่าจ่ายให้ "คุณ", เงินออกจากเรา = แดง
+        const p = { from: n(e.from), to: n(e.to), amt: money(e.amount), why: t(`why.${e.reason}`) };
+        if (e.to === me && e.from !== me) return [t('log.payYou', p), 'good'];
+        return [t('log.pay', p), e.from === me ? 'bad' : 'normal'];
+      }
+      case 'card':
+        return [t('log.draw', { name: n(e.player), text: cardText(e.deck, e.id) }), 'normal'];
+      case 'jail':
+        return [t('log.jail', { name: n(e.player) }), e.player === me ? 'bad' : 'normal'];
+      case 'jailOut':
+        return [t('log.jailOut', { name: n(e.player), how: t(`how.${e.how}`) }), 'good'];
+      case 'build':
+        return [t('log.build', { name: n(e.player), place: sqName(e.square), what: e.level === 5 ? t('info.hotelWord') : t('info.houses', { n: e.level }) }), 'normal'];
+      case 'sellHouse':
+        return [t('log.sell', { name: n(e.player), place: sqName(e.square), amt: money(e.amount) }), e.player === me ? 'good' : 'normal'];
+      case 'mortgage':
+        return [t('log.mortgage', { name: n(e.player), place: sqName(e.square), amt: money(e.amount) }), e.player === me ? 'good' : 'normal'];
+      case 'unmortgage':
+        return [t('log.unmortgage', { name: n(e.player), place: sqName(e.square), amt: money(e.amount) }), 'normal'];
+      case 'auctionStart':
+        return [t('log.auction', { place: sqName(e.square) }), 'normal'];
+      case 'bid':
+        return [t('log.bid', { name: n(e.player), amt: money(e.amount) }), 'normal'];
+      case 'pass':
+        return [t('log.passes', { name: n(e.player) }), 'normal'];
+      case 'auctionEnd':
+        return e.winner === null
+          ? [t('log.unsold', { place: sqName(e.square) }), 'normal']
+          : [t('log.auctionWon', { name: n(e.winner), place: sqName(e.square), amt: money(e.price) }), 'good'];
+      case 'debt':
+        return [t('log.debt', { name: n(e.player), to: n(e.creditor), amt: money(e.amount) }), 'bad'];
+      case 'tradeProposed':
+        return [t('log.tradeProposed', { a: n(e.from), b: n(e.to) }), 'normal'];
+      case 'tradeDone':
+        return [t('log.tradeDone', { a: n(e.from), b: n(e.to) }), 'good'];
+      case 'tradeEnded':
+        return [t('log.tradeEnded', { why: t(`tradeWhy.${e.why}`) }), 'normal'];
+      case 'bankrupt':
+        return [e.to !== null ? t('log.bankruptTo', { name: n(e.player), to: n(e.to) }) : t('log.bankrupt', { name: n(e.player) }), 'bad'];
+      case 'roundEvent':
+        return [t('log.event', { name: t(`event.${e.id}.name`), desc: t(`event.${e.id}.desc`, { group: e.group ? t(`group.${e.group}`) : '' }) }), e.id === 'bandits' ? 'bad' : 'good'];
+      case 'roundEventEnd':
+        return [t('log.eventEnd', { name: t(`event.${e.id}.name`) }), 'normal'];
+      case 'skill': {
+        // loaded: target = แต้มที่เลือก (ไม่ใช่ผู้เล่น)
+        const target = e.target === undefined || e.dice === 'loaded' ? '' : n(e.target);
+        return [t(`log.skill.${e.dice}`, { name: n(e.player), target, v: e.dice === 'loaded' ? String(e.target) : '' }), e.dice !== 'loaded' && e.target === me ? 'bad' : 'good'];
+      }
+      case 'perk':
+        return [t(`log.perk.${e.dice}`, { name: n(e.player), amt: money(e.amount) }), 'good'];
+      case 'skip':
+        return [t('log.skip', { name: n(e.player) }), 'normal'];
+      case 'gameOver':
+        return e.winner !== null ? [t('log.wins', { name: n(e.winner) }), 'good'] : null;
+      default:
+        return null;
+    }
+  }
+
   private async play(events: GameEvent[], k: number, after: GameState): Promise<void> {
     const e = events[k]!;
     const next = events[k + 1];
     const sc = this.scene;
-    const log = (txt: string, tone: 'normal' | 'good' | 'bad' = 'normal') => this.hud.log(txt, tone);
+    this.logEvent(e);
     switch (e.t) {
       case 'turn':
         this.hud.showTurn(e.player === this.o.me ? t('banner.yourTurn') : t('banner.turn', { name: this.name(e.player) }), seatStyle(e.player).css);
-        log(t('log.turn', { name: this.name(e.player) }));
         if (e.player === this.o.me) sfx.bell();
         break;
       case 'roll': {
         const [a, b] = e.dice;
-        log(`${t('log.roll', { name: this.name(e.player), a, b, s: a + b })}${a === b ? ` ${t('log.doubles')}` : ''}`);
         sfx.dice();
         // ลูกเต๋าที่ใช้ทอยเป็นโมเดลของผู้ทอย (ตามลูกเต๋าที่เลือกไว้)
         sc.setDiceStyle(after.players.find((p) => p.id === e.player)?.dice ?? null);
@@ -212,27 +303,47 @@ export class GameView {
         });
         break;
       }
+      case 'fate': {
+        // การ์ดล้มละลาย: เต๋าธรรมดาหมุนนานให้ลุ้น → เลขเด้ง → เว้นจังหวะ → ประกาศผล (ถ้าไม่รอด event bankrupt ตามมาเล่นต่อ)
+        const [a, b] = e.dice;
+        sfx.dice();
+        sc.setDiceStyle(null);
+        await sc.diceCam(async () => {
+          await sc.rollDice(a, b, FATE_ROLL_MS);
+          this.hud.showDice(a, b);
+          await sleep(1300);
+        });
+        if (e.survived) {
+          this.hud.showTurn(t('banner.fateLive', { amt: money(e.amount) }), '#9be08a');
+          sc.floatText(`+${money(e.amount)}`, sc.pieceSquare(e.player), '#9be08a');
+          sfx.chime();
+          sfx.coins();
+          void sc.react(e.player, 'Cheering', 1200);
+        } else {
+          this.hud.showTurn(t('banner.fateDie'), '#ff6b5a');
+          sfx.jail();
+        }
+        await sleep(1000);
+        await sc.endDiceCam();
+        break;
+      }
       case 'rail':
-        log(t('log.rail', { name: this.name(e.player), from: sqName(e.from), to: sqName(e.to) }), 'good');
         this.hud.showPlace(t('place.rail'), '#8d8579');
         await sc.rideRail(e.player, e.from, e.to);
         this.hud.showPlace(sqName(e.to), this.placeColor(e.to));
         await sleep(600);
         break;
       case 'passGo':
-        log(t('log.passGo', { name: this.name(e.player), amt: money(e.amount) }), 'good');
         sc.floatText(`+${money(e.amount)}`, 0, '#9be08a');
         if (e.player === this.o.me) sfx.coins();
         break;
       case 'buy':
-        log(t('log.buy', { name: this.name(e.player), place: sqName(e.square), amt: money(e.price) }), 'good');
         sc.floatText(`-${money(e.price)}`, e.square, '#ffd58a');
         sfx.buy();
         void sc.react(e.player, 'Cheering', 1200);
         await sleep(450);
         break;
       case 'pay': {
-        log(t('log.pay', { from: this.name(e.from), to: this.name(e.to), amt: money(e.amount), why: t(`why.${e.reason}`) }), e.from === this.o.me ? 'bad' : 'normal');
         sc.floatText(`-${money(e.amount)}`, sc.pieceSquare(e.from), '#ff9b8a');
         if (e.to !== null) sc.floatText(`+${money(e.amount)}`, sc.pieceSquare(e.to), '#9be08a');
         if (e.reason === 'rent') void sc.react(e.from, 'Hit_A', 900);
@@ -244,63 +355,50 @@ export class GameView {
       }
       case 'card': {
         const text = cardText(e.deck, e.id);
-        log(t('log.draw', { name: this.name(e.player), text }));
         this.hud.showCard(e.deck, text);
         sfx.card();
         await sleep(2400);
         break;
       }
       case 'jail':
-        log(t('log.jail', { name: this.name(e.player) }), e.player === this.o.me ? 'bad' : 'normal');
         sc.setJail(e.player, true);
         sfx.jail();
         this.hud.showPlace(t('place.goJail'), '#9b2d20');
         await sleep(1200);
         break;
       case 'jailOut':
-        log(t('log.jailOut', { name: this.name(e.player), how: t(`how.${e.how}`) }), 'good');
         sc.setJail(e.player, false);
         sfx.chime();
         break;
       case 'build':
         sfx.hammer();
-        log(t('log.build', { name: this.name(e.player), place: sqName(e.square), what: e.level === 5 ? t('info.hotelWord') : t('info.houses', { n: e.level }) }));
         break;
       case 'sellHouse':
         sfx.hammer();
-        log(t('log.sell', { name: this.name(e.player), place: sqName(e.square), amt: money(e.amount) }), e.player === this.o.me ? 'good' : 'normal');
         sc.floatText(`+${money(e.amount)}`, e.square, '#9be08a');
         break;
       case 'mortgage':
         sfx.clink();
-        log(t('log.mortgage', { name: this.name(e.player), place: sqName(e.square), amt: money(e.amount) }), e.player === this.o.me ? 'good' : 'normal');
         sc.floatText(`+${money(e.amount)}`, e.square, '#9be08a');
         break;
       case 'unmortgage':
         sfx.coin();
-        log(t('log.unmortgage', { name: this.name(e.player), place: sqName(e.square), amt: money(e.amount) }));
         sc.floatText(`-${money(e.amount)}`, e.square, '#ffd58a');
         break;
       case 'auctionStart':
         sfx.gavel();
-        log(t('log.auction', { place: sqName(e.square) }));
         break;
       case 'bid':
         sfx.click();
-        log(t('log.bid', { name: this.name(e.player), amt: money(e.amount) }));
         break;
       case 'pass':
-        log(t('log.passes', { name: this.name(e.player) }));
         break;
       case 'auctionEnd':
         sfx.gavel();
-        log(e.winner === null ? t('log.unsold', { place: sqName(e.square) }) : t('log.auctionWon', { name: this.name(e.winner), place: sqName(e.square), amt: money(e.price) }), e.winner === null ? 'normal' : 'good');
         break;
       case 'debt':
-        log(t('log.debt', { name: this.name(e.player), to: this.name(e.creditor), amt: money(e.amount) }), 'bad');
         break;
       case 'tradeProposed':
-        log(t('log.tradeProposed', { a: this.name(e.from), b: this.name(e.to) }));
         if (e.to === this.o.me) {
           toast(t('toast.tradeOffer', { name: this.name(e.from) }), 'info');
           sfx.chime();
@@ -308,21 +406,16 @@ export class GameView {
         break;
       case 'tradeDone':
         sfx.coins();
-        log(t('log.tradeDone', { a: this.name(e.from), b: this.name(e.to) }), 'good');
         break;
       case 'tradeEnded':
-        log(t('log.tradeEnded', { why: t(`tradeWhy.${e.why}`) }));
         break;
       case 'bankrupt':
-        log(e.to !== null ? t('log.bankruptTo', { name: this.name(e.player), to: this.name(e.to) }) : t('log.bankrupt', { name: this.name(e.player) }), 'bad');
         sfx.lose();
         await sc.react(e.player, 'Death_A', 1300);
         sc.hidePiece(e.player);
         break;
       case 'roundEvent': {
         const name = t(`event.${e.id}.name`);
-        const desc = t(`event.${e.id}.desc`, { group: e.group ? t(`group.${e.group}`) : '' });
-        log(t('log.event', { name, desc }), e.id === 'bandits' ? 'bad' : 'good');
         this.hud.showTurn(t('banner.event', { name }), EVENT_COLOR[e.id]);
         if (e.id === 'bandits') sfx.jail();
         else sfx.chime();
@@ -330,13 +423,8 @@ export class GameView {
         break;
       }
       case 'roundEventEnd':
-        log(t('log.eventEnd', { name: t(`event.${e.id}.name`) }));
         break;
       case 'skill': {
-        const who = this.name(e.player);
-        // loaded: target = แต้มที่เลือก (ไม่ใช่ผู้เล่น)
-        const target = e.target === undefined || e.dice === 'loaded' ? '' : this.name(e.target);
-        log(t(`log.skill.${e.dice}`, { name: who, target, v: e.dice === 'loaded' ? String(e.target) : '' }), e.dice !== 'loaded' && e.target === this.o.me ? 'bad' : 'good');
         this.hud.showTurn(`${DICE_EMOJI[e.dice]} ${t(`dice.${e.dice}.name`)}!`, seatStyle(e.player).css);
         if (e.dice === 'frost') sfx.chime();
         else if (e.dice === 'shield') sfx.clink();
@@ -346,7 +434,6 @@ export class GameView {
         break;
       }
       case 'perk':
-        log(t(`log.perk.${e.dice}`, { name: this.name(e.player), amt: money(e.amount) }), 'good');
         sc.floatText(`+${money(e.amount)}`, sc.pieceSquare(e.player), '#9be08a');
         if (e.player === this.o.me) sfx.coins();
         else sfx.coin();
@@ -359,12 +446,10 @@ export class GameView {
         await sleep(600);
         break;
       case 'skip':
-        log(t('log.skip', { name: this.name(e.player) }));
         await sleep(500);
         break;
       case 'gameOver':
         if (e.winner !== null) {
-          log(t('log.wins', { name: this.name(e.winner) }), 'good');
           if (e.winner === this.o.me) sfx.win();
           await sc.react(e.winner, 'Cheering', 1500);
         }

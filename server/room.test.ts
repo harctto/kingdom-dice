@@ -90,6 +90,18 @@ describe('4-player rule', () => {
     assert.equal(dev.hostAction(h2, 'addBot'), null);
     assert.equal(dev.count(), 2);
   });
+
+  it('bot seats get random real-looking names (no "Bot" prefix), unique within the room', () => {
+    for (let round = 0; round < 50; round++) {
+      const room = new Room('ABCD', opts, false, Date.now, { allowBots: true });
+      const host = seatOf(room.join(fakeConn().conn, 'Kai', 0)); // ชื่อคนจริงซ้ำกับชุดชื่อบอท: บอทต้องไม่ใช้ซ้ำ
+      for (let i = 0; i < 3; i++) assert.equal(room.hostAction(host, 'addBot'), null);
+      const names = room.occupied().map((s) => s.name);
+      assert.equal(names.length, 4);
+      assert.equal(new Set(names.map((n) => n.toLowerCase())).size, 4, names.join(','));
+      for (const s of room.occupied().filter((x) => x.bot)) assert.ok(!/bot/i.test(s.name), `bot seat named ${s.name}`);
+    }
+  });
 });
 
 describe('Room lobby', () => {

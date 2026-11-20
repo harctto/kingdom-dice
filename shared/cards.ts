@@ -10,7 +10,9 @@ export type CardEffect =
   | { k: 'pay'; amount: number }
   | { k: 'repairs'; house: number; hotel: number }
   | { k: 'payEach'; amount: number }
-  | { k: 'collectEach'; amount: number };
+  | { k: 'collectEach'; amount: number }
+  /** การ์ดล้มละลาย: ต้องทอยเต๋า (phase fate) แต้มรวม ≥ FATE_SURVIVE_MIN รอด +FATE_REWARD ไม่งั้นล้มละลาย */
+  | { k: 'doom' };
 
 export interface Card {
   id: number;
@@ -37,6 +39,10 @@ export const CHANCE: readonly Card[] = mk([
   ['Advance to Boardwalk.', { k: 'advance', to: 39 }],
   ['You are elected chairman. Pay each player $50.', { k: 'payEach', amount: 50 }],
   ['Your building loan matures. Collect $150.', { k: 'collect', amount: 150 }],
+  ['Advance to Marvin Gardens.', { k: 'advance', to: 29 }],
+  ['You win the village raffle. Collect $100.', { k: 'collect', amount: 100 }],
+  ['Speeding fine. Pay $75.', { k: 'pay', amount: 75 }],
+  ['Your tournament bet pays off. Collect $25 from every player.', { k: 'collectEach', amount: 25 }],
 ]);
 
 export const CHEST: readonly Card[] = mk([
@@ -56,10 +62,26 @@ export const CHEST: readonly Card[] = mk([
   ['Street repairs: pay $40 per house and $115 per hotel.', { k: 'repairs', house: 40, hotel: 115 }],
   ['You win second prize in a beauty contest. Collect $10.', { k: 'collect', amount: 10 }],
   ['You inherit $100.', { k: 'collect', amount: 100 }],
+  ['You sell old armor. Collect $75.', { k: 'collect', amount: 75 }],
+  ['Castle wall repairs. Pay $75.', { k: 'pay', amount: 75 }],
+  ['Charity banquet. Pay each player $20.', { k: 'payEach', amount: 20 }],
+  ['Take a trip to Pennsylvania Railroad.', { k: 'advance', to: 15 }],
 ]);
+
+/**
+ * การ์ดล้มละลาย (ใบละกอง) ไม่อยู่ในสำรับที่วนรอบ: ทุกครั้งที่หยิบไพ่จะสุ่ม 1/DOOM_ODDS ว่าได้ใบนี้แทน
+ * และออกได้ครั้งเดียวต่อเกม (รวมทั้งสองกอง). id = ตำแหน่งต่อท้ายไพ่ปกติ เพื่อให้ locale ใช้ array เดียวกันได้
+ */
+export const DOOM_ID = 20;
+export const DOOM_ODDS = 100;
+export const DOOM: Record<DeckName, Card> = {
+  chance: { id: DOOM_ID, text: 'Wheel of Fate! Roll the dice: 7 or more and you survive and collect $200. 6 or less and you go bankrupt and lose everything.', effect: { k: 'doom' } },
+  chest: { id: DOOM_ID, text: 'The royal audit! Roll the dice: 7 or more and you pass and collect $200. 6 or less and you go bankrupt and lose everything.', effect: { k: 'doom' } },
+};
 
 export const deckCards = (d: DeckName): readonly Card[] => (d === 'chance' ? CHANCE : CHEST);
 export const cardOf = (d: DeckName, id: number): Card => {
+  if (id === DOOM_ID) return DOOM[d];
   const c = deckCards(d)[id];
   if (!c) throw new RangeError(`no ${d} card ${id}`);
   return c;

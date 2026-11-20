@@ -1,7 +1,7 @@
 import { SQUARES, groupSquares, square } from '../../../shared/board.ts';
 import type { GameActionMsg, PlayerInfo, RoomState } from '../../../shared/protocol.ts';
 import { DICE } from '../../../shared/dice.ts';
-import { buildBlocker, buildCost, buyPrice, buyoutPrice, jailFine, netWorth, railTargets, sellValue, skillBlocker, skillTargets, standings, unmortgageCost, whoActs } from '../../../shared/rules.ts';
+import { FATE_REWARD, FATE_SURVIVE_MIN, buildBlocker, buildCost, buyPrice, buyoutPrice, jailFine, netWorth, railTargets, sellValue, skillBlocker, skillTargets, standings, unmortgageCost, whoActs } from '../../../shared/rules.ts';
 import type { DiceId, EventId, GameState, TradeSide } from '../../../shared/types.ts';
 import { h, toast } from '../dom.ts';
 import { sfx } from '../audio.ts';
@@ -28,7 +28,7 @@ export interface HudOptions {
 
 const money = (n: number) => `$${n}`;
 
-const HIDE_DOCK = new Set(['ride', 'skipRail', 'roll', 'payJail', 'useJailCard', 'buy', 'decline', 'auction', 'bid', 'pass', 'payRent', 'payDebt', 'endTurn', 'bankrupt', 'acceptTrade', 'rejectTrade', 'cancelTrade', 'useSkill']);
+const HIDE_DOCK = new Set(['ride', 'skipRail', 'rollFate', 'roll', 'payJail', 'useJailCard', 'buy', 'decline', 'auction', 'bid', 'pass', 'payRent', 'payDebt', 'endTurn', 'bankrupt', 'acceptTrade', 'rejectTrade', 'cancelTrade', 'useSkill']);
 
 /** ไอคอนสกิล (ปุ่มในแผงล่าง) และอีโมจิประจำอีเวนต์/สกิล (ป้ายบนแบนเนอร์ / ชิปอีเวนต์) */
 const DICE_ICON: Partial<Record<DiceId, IconName>> = { twin: 'dice', loaded: 'dice', shield: 'shield', thief: 'bag', frost: 'chain', swap: 'swap' };
@@ -506,6 +506,11 @@ export class Hud {
         if (offer) kids.push(offer);
         break;
       }
+      case 'fate':
+        // การ์ดล้มละลาย: ต้องกดทอยเต๋าเอง (ไม่มีทางเลือกอื่น)
+        kids.push(h('div', { class: 'dock-note bad' }, t('hud.fateAsk', { min: FATE_SURVIVE_MIN, reward: money(FATE_REWARD) })));
+        kids.push(this.plank(t('hud.fateRoll'), () => this.act({ t: 'rollFate' }), { seal: true, big: true, icon: 'dice' }));
+        break;
       case 'rail': {
         // ลงทางรถไฟของตัวเองและมีทางรถไฟอื่นของเรา: เลือกนั่งไปอีกที่ หรืออยู่ที่เดิม
         kids.push(h('div', { class: 'dock-note' }, t('hud.railAsk')));

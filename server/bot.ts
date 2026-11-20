@@ -2,7 +2,7 @@
 import { groupSquares, square } from '../shared/board.ts';
 import { THIEF_AMOUNT } from '../shared/dice.ts';
 import { BOARD_SIZE } from '../shared/board.ts';
-import { GO_SALARY, buildBlocker, buildCost, buyPrice, jailFine, netWorth, railTargets, rentFor, skillBlocker, skillTargets, unmortgageCost } from '../shared/rules.ts';
+import { GO_SALARY, buildBlocker, buildCost, buyPrice, buyoutPrice, jailFine, netWorth, railTargets, rentFor, skillBlocker, skillTargets, unmortgageCost } from '../shared/rules.ts';
 import type { Action, GameState, Trade, TradeSide } from '../shared/types.ts';
 
 const RESERVE_BUY = 100; // เงินสำรองหลังซื้อ
@@ -13,13 +13,16 @@ const TWIN_MIN_CASH = 400; // twin: ทอยเบิ้ลเพิ่มเ�
 const LOADED_MIN_EDGE = 50; // loaded: เลือกแต้มเมื่อดีกว่าทอยเฉย ๆ อย่างน้อยเท่านี้ (หน่วยคะแนนด้านล่าง)
 const SWAP_MIN_SCORE = 80; // swap: สลับเมื่อช่องของคู่แข่งดีพอ
 const RAIL_MIN_EDGE = 15; // rail: นั่งรถไฟเมื่อคะแนนช่องที่คาดว่าจะไปลงดีขึ้นอย่างน้อยเท่านี้
+const BUYOUT_COOLDOWN_TURNS = 6; // เสนอซื้อช่องที่ลงอยู่ซ้ำได้ทุก ๆ 6 ตา
 const TRADE_COOLDOWN_TURNS = 8; // บอทเสนอเทรดซ้ำได้ทุก ๆ 8 ตา (ประมาณสองรอบโต๊ะ) กันเสนอวนไม่จบ
 
 /** ความจำของบอททั้งห้อง (Room ถือไว้, เริ่มใหม่ทุกเกม) */
 export interface BotMemory {
   lastProposeTurn: Record<number, number>;
+  /** ตาล่าสุดที่บอทเสนอซื้อช่องที่ลงอยู่ (phase rent) */
+  lastBuyoutTurn: Record<number, number>;
 }
-export const newBotMemory = (): BotMemory => ({ lastProposeTurn: {} });
+export const newBotMemory = (): BotMemory => ({ lastProposeTurn: {}, lastBuyoutTurn: {} });
 
 const owned = (s: GameState, id: number) => s.props.flatMap((pr, i) => (pr.owner === id ? [i] : []));
 const priceOf = (i: number) => (square(i).price as number | undefined) ?? 0;
@@ -160,6 +163,26 @@ function proposeTrade(s: GameState, by: number, cash: number, mem: BotMemory): A
   return null;
 }
 
+/**
+ * ลงช่องสีของคู่แข่งที่ทำให้เราครบชุดสีถ้าได้มา: เสนอซื้อช่องนั้น (×2 ของราคาฐานถ้าเงินพอ ไม่งั้น ×1.5) แทนการจ่ายค่าเช่าเฉย ๆ
+ * (เจ้าของตอบรับ = ไม่เสียค่าเช่า, ปฏิเสธ = จ่ายค่าเช่าต่อ ไม่เสียอะไรเพิ่ม). มี cooldown กันเสนอซ้ำในตาเดียว/ติดกัน
+ */
+function proposeBuyout(s: GameState, by: number, cash: number, mem: BotMemory): Action | null {
+  if (s.phase.t !== 'rent') return null;
+  const { square: i, owner } = s.phase;
+  if (!isColor(i)) return null;
+  const last = mem.lastBuyoutTurn[by];
+  if (last !== undefined && s.turn - last < BUYOUT_COOLDOWN_TURNS) return null;
+  const holder = s.players.find((p) => p.id === owner);
+  if (!holder || holder.bankrupt) return null;
+  if (!groupOf(i).every((g) => g === i || s.props[g]!.owner === by)) return null; // ซื้อแล้วต้องครบชุด
+  const base = buyoutPrice(s, i);
+  const amount = [2, 1.5].map((m) => Math.round((base * m) / 10) * 10).find((amt) => cash - amt >= RESERVE_TRADE);
+  if (amount === undefined) return null;
+  mem.lastBuyoutTurn[by] = s.turn;
+  return { t: 'propose', by, to: owner, give: { cash: amount, props: [], jailCards: 0 }, get: { cash: 0, props: [i], jailCards: 0 } };
+}
+
 /** useSkills=false: คนจริงที่หมดเวลา (AFK) บอทเล่นแทนได้ แต่ห้ามเผาความสามารถที่ผู้เล่นเก็บไว้ */
 export function chooseAction(s: GameState, by: number, mem: BotMemory = newBotMemory(), useSkills = true): Action {
   const p = s.players.find((x) => x.id === by);
@@ -206,8 +229,12 @@ export function chooseAction(s: GameState, by: number, mem: BotMemory = newBotMe
       return best && best.sc - here >= RAIL_MIN_EDGE ? { t: 'ride', by, to: best.to } : { t: 'skipRail', by };
     }
 
+    case 'fate':
+      return { t: 'rollFate', by };
+
     case 'rent':
-      return (useSkills ? useSkillIfWorth(s, by) : null) ?? { t: 'payRent', by };
+      // AFK (คนจริง) จ่ายค่าเช่าเฉย ๆ ไม่ใช้สกิล/ไม่เสนอซื้อแทนเจ้าของ
+      return (useSkills ? (useSkillIfWorth(s, by) ?? proposeBuyout(s, by, p.cash, mem)) : null) ?? { t: 'payRent', by };
 
     case 'auction': {
       const sq = square(s.phase.square);

@@ -497,7 +497,9 @@ export class GameScene {
   }
 
   // ---------- animations used by the view ----------
-  async rollDice(a: number, b: number): Promise<void> {
+  /** ms = ความยาวการหมุน (ปกติ 850; การ์ดล้มละลายใช้นานกว่าให้ลุ้น: หมุน/เด้งเพิ่มตามสัดส่วน) */
+  async rollDice(a: number, b: number, ms = 850): Promise<void> {
+    const f = ms / 850;
     const tops: Record<number, [number, number, number]> = {
       1: [0, 0, 0],
       6: [Math.PI, 0, 0],
@@ -513,13 +515,13 @@ export class GameScene {
     });
     this.dice.forEach((d) => (d.visible = true));
     const spin = [new THREE.Vector3(1, 0.6, 0.3).normalize(), new THREE.Vector3(0.3, 1, 0.7).normalize()];
-    await this.tween(850, (k) => {
+    await this.tween(ms, (k) => {
       this.dice.forEach((d, n) => {
-        const f = finals[n]!;
-        const bounce = Math.abs(Math.sin(k * Math.PI * 2.6)) * (1 - k) * 2.4 * SC;
-        d.position.set(f.x * ease(k) + (1 - ease(k)) * (n === 0 ? -3 : 3) * SC, 0.12 + 0.35 * SC + bounce, f.z * ease(k) + (1 - ease(k)) * -2 * SC);
-        const tumble = new THREE.Quaternion().setFromAxisAngle(spin[n]!, (1 - k) * Math.PI * 9);
-        d.quaternion.copy(f.q).premultiply(tumble);
+        const fin = finals[n]!;
+        const bounce = Math.abs(Math.sin(k * Math.PI * 2.6 * f)) * (1 - k) * 2.4 * SC;
+        d.position.set(fin.x * ease(k) + (1 - ease(k)) * (n === 0 ? -3 : 3) * SC, 0.12 + 0.35 * SC + bounce, fin.z * ease(k) + (1 - ease(k)) * -2 * SC);
+        const tumble = new THREE.Quaternion().setFromAxisAngle(spin[n]!, (1 - k) * Math.PI * 9 * f);
+        d.quaternion.copy(fin.q).premultiply(tumble);
       });
     });
     this.dice.forEach((d, n) => d.quaternion.copy(finals[n]!.q));

@@ -36,6 +36,55 @@ describe('server bot', () => {
     assert.equal(chooseAction(s, 0).t, 'decline');
   });
 
+  describe('buyout offer when landing on a rival property', () => {
+    // ส้ม = ช่อง 16, 18, 19: บอท 0 ถือ 16 กับ 18, คู่แข่ง 1 ถือ 19 → ลงช่อง 19 แล้วซื้อได้ครบชุด
+    const landed = (owned: number[], rival: number[], cash = 1500) => {
+      const s = base();
+      for (const i of owned) s.props[i]!.owner = 0;
+      for (const i of rival) s.props[i]!.owner = 1;
+      me(s).cash = cash;
+      me(s).pos = 19;
+      s.phase = { t: 'rent', square: 19, owner: 1, amount: 28 };
+      return s;
+    };
+
+    it('offers 2x the base price when the square completes its colour set, and the offer is legal', () => {
+      const s = landed([16, 18], [19]);
+      const a = chooseAction(s, 0, newBotMemory());
+      assert.equal(a.t, 'propose');
+      if (a.t !== 'propose') return;
+      assert.equal(a.to, 1);
+      assert.deepEqual(a.get, { cash: 0, props: [19], jailCards: 0 });
+      assert.equal(a.give.cash, 400);
+      assert.ok(applyAction(s, a, seededRng(1)).ok);
+    });
+    it('falls back to 1.5x when it cannot afford 2x and keep a reserve', () => {
+      const a = chooseAction(landed([16, 18], [19], 500), 0, newBotMemory());
+      assert.equal(a.t, 'propose');
+      if (a.t === 'propose') assert.equal(a.give.cash, 300);
+    });
+    it('just pays the rent when the square would not complete a set, when it is short on cash, or while on cooldown', () => {
+      assert.equal(chooseAction(landed([16], [18, 19]), 0, newBotMemory()).t, 'payRent');
+      assert.equal(chooseAction(landed([16, 18], [19], 250), 0, newBotMemory()).t, 'payRent');
+      const s = landed([16, 18], [19]);
+      const mem = newBotMemory();
+      assert.equal(chooseAction(s, 0, mem).t, 'propose');
+      assert.equal(chooseAction(s, 0, mem).t, 'payRent', 'asked once already');
+    });
+    it('an AFK human never gets a buyout offer made for them', () => {
+      assert.equal(chooseAction(landed([16, 18], [19]), 0, newBotMemory(), false).t, 'payRent');
+    });
+  });
+
+  it('rolls for fate when it draws the doom card (also for an AFK human)', () => {
+    const s = base();
+    s.phase = { t: 'fate', deck: 'chest' };
+    assert.deepEqual(chooseAction(s, 0), { t: 'rollFate', by: 0 });
+    assert.deepEqual(chooseAction(s, 0, newBotMemory(), false), { t: 'rollFate', by: 0 });
+    const r = applyAction(s, chooseAction(s, 0), seededRng(3));
+    assert.ok(r.ok, 'the chosen action is legal');
+  });
+
   it('in debt it mortgages a lone square before selling buildings (selling loses the square)', () => {
     const s = base();
     s.props[1]!.owner = 0;
@@ -94,6 +143,52 @@ describe('server bot', () => {
     assert.ok(finished >= 5, `only ${finished}/${seeds} games finished`);
     assert.ok(skillsUsed.size >= 4, `bots only used ${[...skillsUsed].join(',')}`);
   });
+
+  // เล่นหลายเกม (2-4 คน, ลูกเต๋าสลับครบ 12 แบบ) พร้อมแกล้งแก้ state กลางเกม (เงินหมด/ติดคุกตาที่ 3/ใบรอดคุก/อีเวนต์สุ่ม/ล้างคูลดาวน์)
+  // เพื่อบีบให้บอทเจอเงื่อนไขหนัก ๆ: ต้องไม่เลือก action ผิดกติกาเลย (ใน Room action ผิด = forfeit) และเกมต้องจบ
+  for (const useSkills of [true, false]) {
+    it(`never picks an illegal action under chaos and always finishes (${useSkills ? 'bot seat' : 'AFK human'})`, () => {
+      const phases = new Set<string>();
+      let finished = 0;
+      const seeds = 60;
+      for (let seed = 1; seed <= seeds; seed++) {
+        const rng = seededRng(seed * 7919);
+        const n = [2, 3, 4, 4, 4][seed % 5]!;
+        const ids = Array.from({ length: n }, (_, i) => i);
+        let s = createGame(ids, rng, Object.fromEntries(ids.map((i) => [i, DICE_IDS[(seed * 5 + i * 5) % DICE_IDS.length]!])));
+        const mem = newBotMemory();
+        for (let step = 0; step < 20000 && s.phase.t !== 'over'; step++) {
+          if (!s.trade && rng.int(40) === 0) {
+            s = structuredClone(s);
+            const p = s.players.find((x) => x.id === s.current)!;
+            const k = rng.int(6);
+            // ห้ามลดเงินระหว่างประมูล: ผู้ที่ประมูลไว้ต้องมีเงินจนจบ (เกมจริงเงินไม่ลดระหว่างนั้น)
+            if (k === 0) {
+              if (s.phase.t !== 'auction') p.cash = rng.int(60);
+            } else if (k === 1) {
+              p.inJail = true;
+              p.jailTurns = 2;
+              p.pos = 10;
+              if (s.phase.t === 'end') s.phase = { t: 'roll' };
+            } else if (k === 2) p.jailCards.push(rng.int(2) ? 'chance' : 'chest');
+            else if (k === 3) s.event = { id: (['festival', 'boom', 'drought', 'bandits'] as const)[rng.int(4)]!, until: s.round + 2, group: 'orange' };
+            else if (k === 4) for (const q of s.players) q.cooldown = 0;
+            else p.cash = 1500 + rng.int(3000);
+          }
+          const who = whoActs(s)[0]!;
+          phases.add(s.phase.t);
+          const a = chooseAction(s, who, mem, useSkills);
+          const r = applyAction(s, a, rng);
+          assert.ok(r.ok, `seed ${seed} step ${step}: ${JSON.stringify(a)} in ${JSON.stringify(s.phase)} → ${r.ok ? '' : r.error}`);
+          s = r.state;
+          check(s);
+        }
+        if (s.phase.t === 'over') finished++;
+      }
+      for (const ph of ['roll', 'buy', 'rent', 'auction', 'debt', 'end', 'rail']) assert.ok(phases.has(ph), `phase ${ph} never exercised`);
+      assert.ok(finished >= seeds - 1, `only ${finished}/${seeds} games finished`);
+    });
+  }
 
   describe('dice abilities', () => {
     const pl = (s: GameState, id: number) => s.players.find((p) => p.id === id)!;

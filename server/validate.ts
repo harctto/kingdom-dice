@@ -40,6 +40,7 @@ function parseAction(a: unknown): GameActionMsg | null {
     case 'rejectTrade':
     case 'cancelTrade':
     case 'forfeit':
+    case 'rollFate':
       return { t: a.t };
     case 'skipRail':
       return { t: 'skipRail' };

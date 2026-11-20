@@ -2,7 +2,7 @@
 // ห้าม import three / DOM / node. server เป็นคนเรียกและตัดสินทุกอย่าง
 
 import { BOARD_SIZE, GO_TO_JAIL_POS, JAIL_POS, RAILROADS, SQUARES, UTILITIES, groupSquares, isOwnable, square } from './board.ts';
-import { CHANCE, CHEST, cardOf, deckCards } from './cards.ts';
+import { CHANCE, CHEST, DOOM, DOOM_ID, DOOM_ODDS, cardOf, deckCards } from './cards.ts';
 import { BUILDER_DISCOUNT, DICE, GOLDEN_BONUS, LUCKY_SEVEN_BONUS, MERCHANT_DISCOUNT, THIEF_AMOUNT, TYCOON_RENT, round5, type DiceInfo } from './dice.ts';
 import type {
   Action,
@@ -36,6 +36,8 @@ export const EVENT_LASTS = 2; // อีเวนต์ที่มีผลต�
 export const FESTIVAL_MULT = 2; // เงินเดือนผ่าน Go
 export const BOOM_MULT = 1.5; // ค่าเช่าทุกช่อง
 export const BANDIT_LOSS = 100; // โจรปล้นคนที่มีเงินสดมากสุด
+export const FATE_SURVIVE_MIN = 7; // การ์ดล้มละลาย: แต้มรวมเต๋า 2 ลูกต้องได้อย่างน้อยเท่านี้ถึงรอด (≤ 6 ล้มละลาย)
+export const FATE_REWARD = 200; // รางวัลถ้ารอด
 const EVENT_IDS: readonly EventId[] = ['festival', 'boom', 'drought', 'bandits'];
 /** ชุดสีที่ drought สุ่มเลือกได้ (ไม่รวมรถไฟ/สาธารณูปโภค) */
 const DROUGHT_GROUPS: readonly Group[] = ['brown', 'lightblue', 'pink', 'orange', 'red', 'yellow', 'green', 'darkblue'];
@@ -117,6 +119,7 @@ export function createGame(playerIds: number[], rng: Rng, dice: Record<number, D
     turn: 1,
     round: 1,
     event: null,
+    doomDrawn: false,
     winner: null,
   };
 }
@@ -321,6 +324,11 @@ function run(s: GameState, a: Action, rng: Rng, ev: GameEvent[]): void {
       needTurn(s, a.by);
       needPhase(s, 'rail');
       return afterLanding(s, ev);
+
+    case 'rollFate':
+      needTurn(s, a.by);
+      needPhase(s, 'fate');
+      return rollFate(s, ev, rng);
 
     case 'auction': {
       needTurn(s, a.by);
@@ -619,7 +627,27 @@ function nearest(pos: number, list: readonly number[]): number {
   return list.find((x) => x > pos) ?? (list[0] as number);
 }
 
+/** ทอยเต๋าตัดสินการ์ดล้มละลาย: ≥ FATE_SURVIVE_MIN รอด + FATE_REWARD, น้อยกว่านั้นล้มละลายต่อธนาคาร (ทรัพย์สินกลับเป็นของว่าง) */
+function rollFate(s: GameState, ev: GameEvent[], rng: Rng): void {
+  const p = cur(s);
+  const d1 = rng.die();
+  const d2 = rng.die();
+  const survived = d1 + d2 >= FATE_SURVIVE_MIN;
+  ev.push({ t: 'fate', player: p.id, dice: [d1, d2], survived, amount: survived ? FATE_REWARD : 0 });
+  if (!survived) return eliminate(s, ev, p.id, null);
+  p.cash += FATE_REWARD;
+  afterLanding(s, ev);
+}
+
 function drawCard(s: GameState, ev: GameEvent[], rng: Rng, deck: DeckName): boolean {
+  // การ์ดล้มละลาย: โอกาส 1/DOOM_ODDS ต่อการหยิบ ออกได้ครั้งเดียวต่อเกม (ไม่อยู่ในสำรับ ไม่ต้องคืนกอง)
+  // เทียบกับ DOOM_ODDS-1 (ไม่ใช่ 0) กัน rng ปลอมของเทสต์ที่ int() = 0 เสมอ
+  if (!s.doomDrawn && rng.int(DOOM_ODDS) === DOOM_ODDS - 1) {
+    s.doomDrawn = true;
+    ev.push({ t: 'card', player: cur(s).id, deck, id: DOOM_ID, text: DOOM[deck].text });
+    s.phase = { t: 'fate', deck };
+    return false;
+  }
   const id = s[deck].shift() as number;
   const card = cardOf(deck, id);
   const p = cur(s);
@@ -629,6 +657,8 @@ function drawCard(s: GameState, ev: GameEvent[], rng: Rng, deck: DeckName): bool
   else s[deck].push(id);
 
   switch (e.k) {
+    case 'doom':
+      return fail('doom card is not part of the deck');
     case 'advance':
       moveTo(s, ev, p, e.to, true);
       return land(s, ev, rng, {});

@@ -77,6 +77,7 @@ export type Phase =
   | { t: 'rent'; square: number; owner: number; amount: number } // ลงช่องของคนอื่น: จ่ายค่าเช่า หรือเสนอซื้อช่องนั้น
   | { t: 'auction'; square: number; bid: number; bidder: number | null; order: number[]; active: number[]; turn: number }
   | { t: 'rail'; square: number } // ลงทางรถไฟของตัวเองและมีทางรถไฟอื่นของตัวเองอีก: เลือกนั่งไปอีกที่ (ride) หรือไม่ไป (skipRail)
+  | { t: 'fate'; deck: DeckName } // จับได้การ์ดล้มละลาย: ผู้เล่นต้องกด rollFate ทอยเต๋า 2 ลูก (≥7 รอด +$200, ≤6 ล้มละลาย)
   | { t: 'debt'; creditor: number | null; amount: number; each?: number; resume: Resume } // ต้องหาเงิน (จำนอง/ขายบ้าน) หรือล้มละลาย
   | { t: 'end' } // จัดการทรัพย์สิน/เทรด/จบตา
   | { t: 'over' };
@@ -124,6 +125,8 @@ export interface GameState {
   round: number;
   /** อีเวนต์ที่กำลังมีผล (null = ไม่มี) */
   event: RoundEvent | null;
+  /** การ์ดล้มละลายออกไปแล้ว (ออกได้ครั้งเดียวต่อเกม ทั้งสองกอง) */
+  doomDrawn: boolean;
   winner: number | null;
 }
 
@@ -152,6 +155,7 @@ export type Action =
   | { t: 'forfeit'; by: number }
   | { t: 'ride'; by: number; to: number } // phase rail: นั่งรถไฟไปทางรถไฟอีกที่ของตัวเอง (ฟรี ไม่ได้เงินเดือน Go)
   | { t: 'skipRail'; by: number } // phase rail: ไม่ไป
+  | { t: 'rollFate'; by: number } // phase fate: ทอยเต๋าตัดสินการ์ดล้มละลาย
   /** กดใช้ความสามารถของลูกเต๋า: thief/frost/swap ต้องระบุ target = id ผู้เล่น, loaded ต้องระบุ target = แต้ม 1-6 */
   | { t: 'useSkill'; by: number; target?: number };
 
@@ -192,6 +196,8 @@ export type GameEvent =
   | { t: 'skip'; player: number }
   /** นั่งรถไฟจากทางรถไฟ from ไป to (ไม่มี event move ตามมา) */
   | { t: 'rail'; player: number; from: number; to: number }
+  /** ผลทอยการ์ดล้มละลาย: survived = รอด (amount = เงินรางวัล) ไม่รอดจะมี event bankrupt ตามมา */
+  | { t: 'fate'; player: number; dice: [number, number]; survived: boolean; amount: number }
   | { t: 'gameOver'; winner: number | null };
 
 export type ApplyResult = { ok: true; state: GameState; events: GameEvent[] } | { ok: false; error: string };

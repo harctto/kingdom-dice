@@ -19,6 +19,7 @@ import { applyAction, createGame, publicState, standings, whoActs } from '../sha
 import type { Action, DiceId, GameEvent, GameState, Rng } from '../shared/types.ts';
 import type { MatchInfo, MatchReport } from './platform/adapter.ts';
 import { type BotMemory, chooseAction, newBotMemory } from './bot.ts';
+import { pickBotName } from './botNames.ts';
 import { cryptoRng } from './rng.ts';
 
 export interface Conn {
@@ -45,8 +46,6 @@ export interface Seat {
 }
 
 export type SeatResult = { seat: Seat } | { error: string };
-
-const BOT_NAMES = ['Bot Ace', 'Bot Bee', 'Bot Cat', 'Bot Dot', 'Bot Eli', 'Bot Fox'];
 
 /** เกมนี้เล่นได้เฉพาะ 4 คน: จำนวนที่นั่งคงที่เสมอ */
 export const clampSeats = (_n?: number) => MAX_PLAYERS;
@@ -563,7 +562,8 @@ export class Room {
   private makeBot(id: number): Seat {
     return {
       id,
-      name: BOT_NAMES[id % BOT_NAMES.length] ?? 'Bot',
+      // ชื่อสุ่มแบบชื่อผู้เล่นจริง ไม่ซ้ำกับที่นั่งอื่นในห้อง (ทั้งคนและบอท)
+      name: pickBotName(this.occupied().map((s) => s.name)),
       avatar: randomInt(AVATAR_COUNT),
       ready: true,
       bot: true,
