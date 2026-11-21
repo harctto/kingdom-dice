@@ -1,5 +1,6 @@
 // type ของทุกข้อความ client ↔ server (discriminated union ด้วย `t`)
 
+import type { EmoteId } from './emotes.ts';
 import type { Action, DiceId, GameEvent, GameState } from './types.ts';
 
 export type RoomState = 'lobby' | 'playing' | 'ended';
@@ -36,6 +37,8 @@ export type ClientMsg =
   | { t: 'act'; a: GameActionMsg }
   /** เลือกลูกเต๋าตอนหน้าเลือก (เลือกก่อนได้ก่อน เปลี่ยนไม่ได้) */
   | { t: 'pickDice'; dice: DiceId }
+  /** อีโมจิตอบโต้ (ระหว่างเกม) */
+  | { t: 'emote'; e: EmoteId }
   | { t: 'ping'; c: number }
   | { t: 'dev'; a: 'end' }; // ใช้ได้เฉพาะ --dev
 
@@ -57,6 +60,8 @@ export type ServerMsg =
   /** state เกมเต็ม (ซ่อนลำดับไพ่) + events ของ action ล่าสุดสำหรับแอนิเมชัน (ว่างตอน resume)
    *  turnMs = เวลาที่เหลือให้ผู้ที่ต้อง action (ไม่มี = บอทเล่นอยู่) */
   | { t: 'game'; state: GameState; events: GameEvent[]; turnMs?: number }
+  /** ที่นั่ง from ส่งอีโมจิ e */
+  | { t: 'emote'; from: number; e: EmoteId }
   | { t: 'kicked' }
   | { t: 'closed'; reason: string }
   | { t: 'error'; msg: string }

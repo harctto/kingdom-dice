@@ -9,7 +9,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { SQUARES, groupSquares } from '../../../shared/board.ts';
 import type { DiceId, Group, GameState } from '../../../shared/types.ts';
 import { animationClips, characterModel, fit, hexModel, shadowed } from './assets.ts';
-import { buildDie } from './diceModels.ts';
+import { buildDie, loadDie } from './diceModels.ts';
 import { buildStation } from './stations.ts';
 import { HALF, SC, SIDE_D, TILE_H, seatStyle, tilePlace } from './layout.ts';
 import { buildDecor, grassMaterial } from './decor.ts';
@@ -400,27 +400,58 @@ export class GameScene {
 
   /** เปลี่ยนโมเดลลูกเต๋าเป็นของผู้เล่นที่กำลังทอย (null = ลูกเต๋าธรรมดา). แต่ละแบบสร้างครั้งเดียวแล้วแคช สลับเข้า-ออกฉาก */
   setDiceStyle(id: DiceId | null): void {
-    if (this.diceStyle === id && this.dice.length) return;
-    this.diceStyle = id;
     const key = id ?? 'plain';
+    if (this.diceStyle === id && this.dice.length && this.dice === this.diceSets.get(key)) return;
+    this.diceStyle = id;
     const was = this.dice[0];
     const shown = was?.visible ?? false;
     for (const d of this.dice) this.scene.remove(d);
-    let set = this.diceSets.get(key);
-    if (!set) {
-      const size = 0.72 * SC;
-      set = [0, 1].map((k) => {
-        const d = buildDie(id, size);
-        d.position.set((k === 0 ? -0.8 : 0.8) * SC, 0.12 + 0.35 * SC, 0.2 * SC);
-        return d;
-      });
-      this.diceSets.set(key, set);
-    }
-    this.dice = set;
+    this.dice = this.diceSet(id);
     for (const d of this.dice) {
       d.visible = shown;
       this.scene.add(d);
     }
+  }
+
+  /** โหลดโมเดลลูกเต๋าของผู้เล่นทุกคนไว้ก่อนเริ่มทอย (ไม่ให้สลับโมเดลกลางแอนิเมชัน) */
+  preloadDice(ids: readonly DiceId[]): void {
+    for (const id of ids) this.diceSet(id);
+  }
+
+  /** ชุดลูกเต๋า 2 ลูกของแบบนี้: เริ่มด้วยลูกที่สร้างด้วยโค้ด แล้วแทนด้วยโมเดล Blender เมื่อโหลดเสร็จ */
+  private diceSet(id: DiceId | null): THREE.Object3D[] {
+    const key = id ?? 'plain';
+    const hit = this.diceSets.get(key);
+    if (hit) return hit;
+    const size = 0.72 * SC;
+    const place = (d: THREE.Object3D, k: number) => {
+      d.position.set((k === 0 ? -0.8 : 0.8) * SC, 0.12 + 0.35 * SC, 0.2 * SC);
+      return d;
+    };
+    const set = [0, 1].map((k) => place(buildDie(id, size), k));
+    this.diceSets.set(key, set);
+    if (id) {
+      void Promise.all([loadDie(id, size), loadDie(id, size)])
+        .then((models) => {
+          if (this.disposed) return;
+          const fresh = models.map((m, k) => {
+            const old = set[k]!;
+            m.position.copy(old.position);
+            m.quaternion.copy(old.quaternion);
+            m.visible = old.visible;
+            return m;
+          });
+          this.diceSets.set(key, fresh);
+          // กำลังแสดงชุดเดิมอยู่และยังไม่ได้ทอย → สลับทันที; ถ้ากำลังทอยอยู่ ไว้สลับตอนเรียก setDiceStyle ครั้งหน้า
+          if (this.dice === set && !set[0]!.visible) {
+            for (const d of set) this.scene.remove(d);
+            this.dice = fresh;
+            for (const d of fresh) this.scene.add(d);
+          }
+        })
+        .catch((e: unknown) => console.warn('dice model failed', id, e));
+    }
+    return set;
   }
 
   private async addPiece(id: number, idx: number): Promise<void> {

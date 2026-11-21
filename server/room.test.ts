@@ -561,3 +561,43 @@ describe('dice pick phase', () => {
     assert.equal(parseClientMsg('{"t":"pickDice","dice":3}'), null);
   });
 });
+
+describe('Emotes', () => {
+  function started() {
+    const f = fullRoom();
+    f.seats.forEach((s) => f.room.setReady(s, true));
+    f.room.hostAction(f.seats[0]!, 'start');
+    return f;
+  }
+  const emotesOf = (c: ReturnType<typeof fakeConn>) => c.sent.filter((m) => m.t === 'emote');
+
+  it('relays an emote to everyone with the sender seat', () => {
+    const { room, seats, conns } = started();
+    room.emote(seats[2]!, 'mage_laugh');
+    for (const c of conns) assert.deepEqual(emotesOf(c), [{ t: 'emote', from: 2, e: 'mage_laugh' }]);
+  });
+
+  it('drops emotes sent faster than the cooldown', () => {
+    const { room, seats, conns, c } = started();
+    room.emote(seats[1]!, 'knight_gg');
+    room.emote(seats[1]!, 'knight_angry');
+    assert.equal(emotesOf(conns[0]!).length, 1);
+    room.emote(seats[0]!, 'archer_clap'); // คนละที่นั่งไม่ติดคูลดาวน์กัน
+    assert.equal(emotesOf(conns[0]!).length, 2);
+    c.advance(3);
+    room.emote(seats[1]!, 'knight_angry');
+    assert.equal(emotesOf(conns[0]!).length, 3);
+  });
+
+  it('ignores emotes in the lobby', () => {
+    const { room, seats, conns } = fullRoom();
+    room.emote(seats[0]!, 'knight_gg');
+    assert.equal(emotesOf(conns[1]!).length, 0);
+  });
+
+  it('parses only known emote ids', () => {
+    assert.deepEqual(parseClientMsg(JSON.stringify({ t: 'emote', e: 'hunter_pay' })), { t: 'emote', e: 'hunter_pay' });
+    assert.equal(parseClientMsg(JSON.stringify({ t: 'emote', e: 'nope' })), null);
+    assert.equal(parseClientMsg(JSON.stringify({ t: 'emote' })), null);
+  });
+});

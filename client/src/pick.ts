@@ -1,43 +1,30 @@
 // หน้าเลือกลูกเต๋า: แสดงหลังกดเริ่มเกม (state = playing แต่ server ยังไม่มีเกม). เลือกก่อนได้ก่อน เลือกซ้ำกันไม่ได้
 // หน้านี้ถูกวาดใหม่ทุกครั้งที่ server ส่ง room (มีรายการที่เลือกแล้วล่าสุด) ส่วนที่คลิกเลือกไว้ (ยังไม่ยืนยัน) จำไว้ในตัวแปรโมดูล
+// หน้าตาอิงรูปอ้างอิง: ชิ้น UI ตัดไว้ที่ public/assets/ui/pick/ (scripts/dice/cut_pick_ui.py), รูปลูกเต๋าเรนเดอร์จาก Blender (diceImage)
 
 import { DICE, DICE_IDS } from '../../shared/dice.ts';
 import type { DiceId } from '../../shared/types.ts';
 import { h } from './dom.ts';
-import { DICE_EMOJI } from './game/diceUi.ts';
+import { DICE_EMOJI, diceImage } from './game/diceUi.ts';
 import { seatStyle } from './game/layout.ts';
 import { t } from './i18n.ts';
 import type { RoomView } from './lobby.ts';
-
-/** รูปย่อ 3D ของลูกเต๋าแต่ละแบบ (เรนเดอร์ครั้งเดียวด้วย three.js ที่โหลดแบบ lazy; ระหว่างรอใช้อีโมจิ) */
-const thumbCache = new Map<DiceId, string>();
-let thumbsLoading = false;
-function applyThumb(el: HTMLElement): void {
-  const url = thumbCache.get(el.dataset.dice as DiceId);
-  if (!url) return;
-  el.replaceChildren(h('img', { src: url, alt: '', width: 72, height: 72 }));
-  el.classList.add('thumb');
-}
-function loadThumbs(): void {
-  if (thumbsLoading) return;
-  thumbsLoading = true;
-  import('./game/diceModels.ts')
-    .then((m) => m.renderDiceThumbs())
-    .then((map) => {
-      map.forEach((url, id) => thumbCache.set(id, url));
-      document.querySelectorAll<HTMLElement>('.dice-ic[data-dice]').forEach(applyThumb);
-    })
-    .catch(() => {
-      thumbsLoading = false; // ลองใหม่ตอนวาดหน้าครั้งถัดไป
-    });
-}
 
 let selected: DiceId | null = null;
 /** เลือกไปแล้วแต่ server ยังไม่ส่งรายการที่อัปเดตกลับมา (กันกดซ้ำ) */
 let sent: DiceId | null = null;
 
+/** เวลาที่เหลือไม่เกินนี้ (วินาที) นาฬิกาเป็นสีแดงกะพริบ */
+const LOW_SEC = 5;
+
+function diceIcon(id: DiceId): HTMLElement {
+  const img = h('img', { class: 'dice-img', src: diceImage(id), alt: '', width: 96, height: 96, draggable: 'false' });
+  // ไม่มีรูป (โหลดไม่ได้) → ใช้อีโมจิแทน
+  img.addEventListener('error', () => img.replaceWith(h('span', { class: 'dice-img dice-emoji', 'aria-hidden': 'true' }, DICE_EMOJI[id])), { once: true });
+  return img;
+}
+
 export function renderPick(v: RoomView): HTMLElement {
-  loadThumbs();
   const pick = v.room.pick;
   const picks = pick?.picks ?? {};
   const takenBy = new Map<DiceId, number>(Object.entries(picks).map(([seat, d]) => [d as DiceId, Number(seat)]));
@@ -47,12 +34,16 @@ export function renderPick(v: RoomView): HTMLElement {
   const nameOf = (seat: number) => v.room.players.find((p) => p.id === seat)?.name ?? t('hud.player', { n: seat + 1 });
   if (selected && takenBy.has(selected)) selected = null; // มีคนชิงตัดหน้า: ต้องเลือกใหม่
   if (mine) selected = null;
+  const locked = pick?.locked === true;
 
+  // ---------- นาฬิกา ----------
   const endsAt = Date.now() + (pick?.endsInMs ?? 0);
-  const timer = h('div', { class: 'pick-timer' });
+  const num = h('span', { class: 'pt-num' });
+  const timer = h('div', { class: 'pick-timer', role: 'timer', 'aria-live': 'off' }, num);
   const sync = () => {
-    if (pick?.locked) timer.textContent = t('pick.starting');
-    else timer.textContent = t('pick.timer', { s: Math.max(0, Math.ceil((endsAt - Date.now()) / 1000)) });
+    const left = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+    num.textContent = locked ? '✓' : t('pick.timer', { s: left });
+    timer.classList.toggle('low', !locked && left <= LOW_SEC);
   };
   sync();
   const tick = window.setInterval(() => {
@@ -60,23 +51,34 @@ export function renderPick(v: RoomView): HTMLElement {
     sync();
   }, 250);
 
-  const footer = h('div', { class: 'pick-foot' });
-  const choose = h('button', { class: 'primary', type: 'button', disabled: selected === null || mine !== undefined || pick?.locked === true }, selected ? t('pick.choose', { dice: t(`dice.${selected}.name`) }) : t('pick.title')) as HTMLButtonElement;
+  // ---------- ปุ่มล่าง ----------
+  const chooseLabel = () => (mine ? (locked ? t('pick.starting') : t('pick.waiting')) : selected ? t('pick.choose', { dice: t(`dice.${selected}.name`) }) : t('pick.title'));
+  const choose = h('button', { class: 'pick-btn choose', type: 'button', disabled: selected === null || mine !== undefined || locked }, h('span', {}, chooseLabel())) as HTMLButtonElement;
+  if (mine) choose.classList.add('done');
   choose.addEventListener('click', () => {
     if (!selected) return;
     sent = selected;
     v.send({ t: 'pickDice', dice: selected });
     choose.disabled = true;
   });
+  const leave = h('button', { type: 'button', class: 'pick-btn leave', onclick: v.leave }, h('span', {}, t('over.leave')));
 
+  // ---------- รายละเอียดลูกเต๋าที่เลือก (โหมดกะทัดรัดที่การ์ดไม่แสดงคำอธิบาย) ----------
+  const detail = h('div', { class: 'pick-detail', 'aria-live': 'polite' });
+  const showDetail = (id: DiceId | null) => {
+    if (!id) return void detail.replaceChildren(t('pick.sub'));
+    const info = DICE[id];
+    const kind = info.kind === 'passive' ? t('pick.passive') : `${t('pick.activeBadge')} · ${t('pick.cooldown', { n: info.cooldown })}`;
+    detail.replaceChildren(h('b', {}, t(`dice.${id}.name`)), `(${kind}) ${t(`dice.${id}.desc`)}`);
+  };
+  showDetail(selected ?? mine ?? null);
+
+  // ---------- การ์ดลูกเต๋า ----------
   const cards = DICE_IDS.map((id) => {
     const info = DICE[id];
     const owner = takenBy.get(id);
     const isMine = mine === id;
-    const open = owner === undefined && mine === undefined && !pick?.locked;
-    const kind = info.kind === 'passive' ? t('pick.passive') : t('pick.active', { n: info.cooldown });
-    const ic = h('span', { class: 'dice-ic', 'aria-hidden': 'true', 'data-dice': id }, DICE_EMOJI[id]);
-    applyThumb(ic);
+    const open = owner === undefined && mine === undefined && !locked;
     const card = h(
       'button',
       {
@@ -84,11 +86,16 @@ export function renderPick(v: RoomView): HTMLElement {
         class: `dice-card ${info.kind}${isMine ? ' mine' : ''}${owner !== undefined && !isMine ? ' taken' : ''}${selected === id ? ' sel' : ''}`,
         disabled: !open,
         style: owner !== undefined ? `--c:${seatStyle(owner).css}` : '',
-        'aria-pressed': String(selected === id),
+        'aria-pressed': String(selected === id || isMine),
       },
-      ic,
+      diceIcon(id),
       h('b', { class: 'dice-name' }, t(`dice.${id}.name`)),
-      h('span', { class: `dice-kind ${info.kind}` }, kind),
+      h(
+        'span',
+        { class: 'dice-tags' },
+        h('span', { class: `dice-kind ${info.kind}` }, info.kind === 'passive' ? t('pick.passive') : t('pick.activeBadge')),
+        info.kind === 'active' ? h('small', { class: 'dice-cd' }, t('pick.cooldown', { n: info.cooldown })) : null,
+      ),
       h('span', { class: 'dice-desc' }, t(`dice.${id}.desc`)),
       owner !== undefined ? h('span', { class: 'dice-owner' }, isMine ? t('pick.mine') : t('pick.taken', { name: nameOf(owner) })) : null,
     );
@@ -96,13 +103,24 @@ export function renderPick(v: RoomView): HTMLElement {
       selected = id;
       for (const c of grid.children) c.classList.toggle('sel', c === card);
       choose.disabled = false;
-      choose.textContent = t('pick.choose', { dice: t(`dice.${id}.name`) });
+      choose.firstElementChild!.textContent = chooseLabel();
+      showDetail(id);
     });
     return card;
   });
   const grid = h('div', { class: 'dice-grid' }, ...cards);
 
-  footer.append(mine ? h('div', { class: 'pick-wait' }, pick?.locked ? t('pick.starting') : t('pick.waiting')) : choose, h('button', { type: 'button', class: 'ghost', onclick: v.leave }, t('over.leave')));
-
-  return h('main', { class: 'card pick' }, h('h2', {}, t('pick.title')), h('p', { class: 'sub' }, t('pick.sub')), timer, grid, footer);
+  return h(
+    'main',
+    { class: 'pick-screen' },
+    h(
+      'div',
+      { class: 'pick-frame' },
+      h('header', { class: 'pick-head' }, h('h2', { class: 'pick-title' }, t('pick.title')), h('p', { class: 'pick-sub' }, t('pick.sub'))),
+      timer,
+      grid,
+      detail,
+      h('div', { class: 'pick-foot' }, choose, leave),
+    ),
+  );
 }

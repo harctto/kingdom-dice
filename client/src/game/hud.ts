@@ -2,12 +2,13 @@ import { SQUARES, groupSquares, square } from '../../../shared/board.ts';
 import type { GameActionMsg, PlayerInfo, RoomState } from '../../../shared/protocol.ts';
 import { DICE } from '../../../shared/dice.ts';
 import { FATE_REWARD, FATE_SURVIVE_MIN, buildBlocker, buildCost, buyPrice, buyoutPrice, jailFine, netWorth, railTargets, sellValue, skillBlocker, skillTargets, standings, unmortgageCost, whoActs } from '../../../shared/rules.ts';
+import type { EmoteId } from '../../../shared/emotes.ts';
 import type { DiceId, EventId, GameState, TradeSide } from '../../../shared/types.ts';
 import { h, toast } from '../dom.ts';
 import { sfx } from '../audio.ts';
 import { LANGS, getLang, onLang, setLang, sqName, t } from '../i18n.ts';
-import { renderDiceThumbs } from './diceModels.ts';
-import { DICE_EMOJI } from './diceUi.ts';
+import { DICE_EMOJI, diceImage } from './diceUi.ts';
+import { EmotePicker } from './emotes.ts';
 import { EMBLEM, icon, type IconName } from './icons.ts';
 import { GROUP_COLORS, seatStyle } from './layout.ts';
 
@@ -24,6 +25,8 @@ export interface HudOptions {
   getPing?: () => number;
   /** match จากแพลตฟอร์ม: ไม่มี rematch */
   match?: boolean;
+  /** ส่งอีโมจิตอบโต้ (ไม่มี = ไม่แสดงปุ่ม) */
+  emote?: (e: EmoteId) => void;
 }
 
 const money = (n: number) => `$${n}`;
@@ -68,8 +71,6 @@ export class Hud {
   private chipEl = h('div', { class: 'round-chip' });
   /** แผงลูกเต๋าของทุกคน (ด้านขวาใต้ Chronicles): รูปโมเดลลูกเต๋า + เลขเทิร์นที่เหลือทับรูป + ชี้ดูความสามารถ */
   private diceRack = h('div', { class: 'dice-rack' });
-  private diceThumbs: Map<DiceId, string> | null = null;
-  private thumbsAsked = false;
   /** กำลังเลือกตัวเลือกของลูกเต๋าที่กดใช้ (แผงล่างแสดงรายชื่อผู้เล่น / ปุ่มแต้ม 1-6) */
   private skillPick: 'player' | 'value' | null = null;
   private clockStart: number | null = null;
@@ -90,6 +91,7 @@ export class Hud {
   private offSound: () => void;
   private pingTimer = 0;
   private syncAutoBtn: () => void = () => {};
+  private emotes: EmotePicker | null = null;
 
   constructor(private o: HudOptions) {
     const tool = (cls: string, label: () => string, fn: () => void, inner?: Node) => {
@@ -143,8 +145,13 @@ export class Hud {
     );
     const chron = h('div', { class: 'chron' }, h('div', { class: 'chron-sign' }, this.chronTitle), h('div', { class: 'chron-scroll' }, this.logBody), this.diceRack);
     this.el = h('div', { class: 'hud' }, this.banners, tools, chron, this.turnBanner, this.placePop, this.dicePop, this.cardPop, this.dock, this.timerEl, this.clockEl, this.chipEl, this.ping, this.tip, this.modal);
+    if (o.emote) {
+      this.emotes = new EmotePicker(o.emote);
+      this.el.append(this.emotes.el);
+    }
     this.offLang = onLang(() => {
       this.syncAutoBtn();
+      this.emotes?.relabel();
       this.render();
     });
     this.pingTimer = window.setInterval(() => {
@@ -159,6 +166,29 @@ export class Hud {
     this.offSound();
     clearInterval(this.pingTimer);
     clearTimeout(this.autoTimer);
+    this.emotes?.dispose();
+  }
+
+  // ---------- อีโมจิ: สติกเกอร์เด้งออกข้างแบนเนอร์ชื่อของคนที่ส่ง ----------
+  private emoteEls = new Map<number, HTMLElement>();
+  showEmote(from: number, url: string, ms: number): void {
+    const pb = this.banners.querySelector<HTMLElement>(`.pb[data-pid="${from}"]`);
+    if (!pb) return;
+    this.emoteEls.get(from)?.remove();
+    const host = this.el.getBoundingClientRect();
+    const r = pb.getBoundingClientRect();
+    // แบนเนอร์เรียงตั้ง (จอใหญ่) → วางทางขวาของชื่อ; เรียงเป็นแถบบน (จอเล็ก) → วางใต้ชื่อ
+    const side = r.right + 90 < host.width * 0.6;
+    const img = h('img', { class: `emote-pop${side ? '' : ' below'}`, src: url, alt: '', draggable: 'false' });
+    img.style.left = `${(side ? r.right + 6 : r.left + r.width / 2 - 36) - host.left}px`;
+    img.style.top = `${(side ? r.top + r.height / 2 - 36 : r.bottom + 4) - host.top}px`;
+    img.style.animationDuration = `${ms}ms`;
+    this.el.append(img);
+    this.emoteEls.set(from, img);
+    window.setTimeout(() => {
+      img.remove();
+      if (this.emoteEls.get(from) === img) this.emoteEls.delete(from);
+    }, ms);
   }
 
   // ---------- inputs from the view ----------
@@ -367,13 +397,6 @@ export class Hud {
   }
 
   private renderRack(s: GameState): void {
-    if (!this.thumbsAsked) {
-      this.thumbsAsked = true;
-      void renderDiceThumbs().then((m) => {
-        this.diceThumbs = m;
-        if (this.state) this.renderRack(this.state);
-      });
-    }
     const list = s.players.filter((p) => p.dice);
     this.diceRack.classList.toggle('show', list.length > 0);
     if (!list.length) return void this.diceRack.replaceChildren();
@@ -384,12 +407,11 @@ export class Hud {
       const name = t(`dice.${id}.name`);
       const who = this.name(p.id);
       const status = info.kind === 'passive' ? t('rack.passive') : p.cooldown > 0 ? t('rack.cooldown', { n: p.cooldown }) : t('rack.ready');
-      const thumb = this.diceThumbs?.get(id);
       const ready = info.kind === 'active' && p.cooldown === 0 && !p.bankrupt;
       return h(
         'div',
         { class: `dr-item${p.bankrupt ? ' out' : ''}${p.id === s.current ? ' turn' : ''}${ready ? ' ready' : ''}`, tabindex: '0', style: `--c:${st.css}` },
-        thumb ? h('img', { src: thumb, alt: name, draggable: 'false' }) : h('span', { class: 'dr-emoji' }, DICE_EMOJI[id]),
+        h('img', { src: diceImage(id), alt: name, draggable: 'false' }),
         p.cooldown > 0 && !p.bankrupt ? h('b', { class: 'dr-cd' }, String(p.cooldown)) : null,
         h('span', { class: 'dr-who' }, who),
         h('div', { class: 'dr-tip', role: 'tooltip' }, h('b', {}, `${DICE_EMOJI[id]} ${name}`), h('span', {}, t(`dice.${id}.desc`)), h('small', {}, `${who} · ${status}`)),
@@ -416,7 +438,7 @@ export class Hud {
         // ธงด้านซ้ายเป็นรูปจาก reference; กล่องด้านขวาสร้างด้วย CSS เอง (จัดกึ่งกลางด้วย flex ตรงทุกขนาด)
         const b = h(
           'button',
-          { type: 'button', title: rankTip, class: `pb c-${st.color}${p.id === s.current ? ' turn' : ''}${acting.includes(p.id) ? ' acts' : ''}${p.bankrupt ? ' out' : ''}`, style: `--c:${st.css}` },
+          { type: 'button', title: rankTip, 'data-pid': String(p.id), class: `pb c-${st.color}${p.id === s.current ? ' turn' : ''}${acting.includes(p.id) ? ' acts' : ''}${p.bankrupt ? ' out' : ''}`, style: `--c:${st.css}` },
           h('span', { class: 'pb-cap' }),
           h(
             'span',

@@ -1,11 +1,13 @@
 import { groupSquares, square } from '../../../shared/board.ts';
 import type { GameActionMsg, PlayerInfo, RoomState } from '../../../shared/protocol.ts';
 import { whoActs } from '../../../shared/rules.ts';
+import { EMOTE_SHOW_MS, type EmoteId } from '../../../shared/emotes.ts';
 import type { EventId, GameEvent, GameState } from '../../../shared/types.ts';
 import { toast } from '../dom.ts';
 import { sfx } from '../audio.ts';
 import { cardText, onLang, sqName, t } from '../i18n.ts';
 import { DICE_EMOJI } from './diceUi.ts';
+import { emoteUrl } from './emotes.ts';
 import { Hud } from './hud.ts';
 import { GROUP_COLORS, seatStyle } from './layout.ts';
 import { GameScene } from './scene.ts';
@@ -19,6 +21,8 @@ export interface GameViewOptions {
   getPing?: () => number;
   /** match จากแพลตฟอร์ม: ไม่มี rematch */
   match?: boolean;
+  /** ส่งอีโมจิตอบโต้ */
+  emote?: (e: EmoteId) => void;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -71,6 +75,7 @@ export class GameView {
       this.o.me,
     );
     if (this.disposed) return;
+    this.scene.preloadDice(initial.players.flatMap((p) => (p.dice ? [p.dice] : [])));
     await this.scene.sync(initial, false);
     this.shown = initial;
     this.hud.update(initial);
@@ -461,6 +466,13 @@ export class GameView {
     if (e.key === 'r' || e.key === 'R') this.scene.resetCamera();
     if (e.key === 'm' || e.key === 'M') sfx.toggleMusic();
   };
+
+  /** ใครสักคน (รวมเรา) ส่งอีโมจิ: สติกเกอร์ข้างแบนเนอร์ชื่อ + เสียง */
+  onEmote(from: number, e: EmoteId): void {
+    if (this.disposed) return;
+    this.hud.showEmote(from, emoteUrl(e), EMOTE_SHOW_MS);
+    sfx.pop();
+  }
 
   get current(): GameState | null {
     return this.shown;

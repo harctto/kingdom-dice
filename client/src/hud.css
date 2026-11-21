@@ -184,3 +184,32 @@ h1 { font-size: 36px; }
 @keyframes dbl-label { from { transform: translateX(-50%) scale(0.2); opacity: 0; } to { transform: translateX(-50%) scale(1); opacity: 1; } }
 @keyframes spark-fly { from { transform: translate(0, 0) scale(1); opacity: 1; } to { transform: translate(var(--dx), var(--dy)) scale(0.2); opacity: 0; } }
 @media (max-width: 1000px) { .dice-pop .dbl-label { font-size: 22px; top: -40px; } }
+
+/* ---------- อีโมจิตอบโต้ (ขวาล่าง) ---------- */
+.hud .emote-wrap { position: absolute; right: 16px; bottom: calc(30px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: auto; z-index: 5; }
+.hud .emote-btn { width: 60px; height: 60px; min-height: 0; padding: 4px; border-radius: 50%; border: 2px solid #e1b04a; background: radial-gradient(circle at 50% 35%, #5a3b1e, #2a1a0c); box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.18), 0 4px 0 #1a0f07, 0 7px 12px #0008; cursor: pointer; transition: transform 0.12s, filter 0.2s; }
+.hud .emote-btn img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.hud .emote-btn:hover { transform: translateY(-2px) scale(1.05); }
+.hud .emote-wrap.open .emote-btn { transform: scale(0.92); filter: brightness(1.2); }
+.hud .emote-wrap.cool .emote-btn { filter: grayscale(0.8) brightness(0.7); }
+.hud .emote-grid { display: none; grid-template-columns: repeat(4, 64px); gap: 6px; padding: 10px; border: 2px solid #e1b04a; border-radius: 12px; background: linear-gradient(#3b2716, #1a0f07); box-shadow: 0 0 0 2px #1a0f07, 0 12px 28px #000b; }
+.hud .emote-wrap.open .emote-grid { display: grid; animation: emote-in 0.16s ease-out; }
+.hud .emote-item { width: 64px; height: 64px; min-height: 0; padding: 2px; border: 0; border-radius: 10px; background: transparent; cursor: pointer; transition: transform 0.1s, background 0.15s; }
+.hud .emote-item img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.hud .emote-item:hover, .hud .emote-item:focus-visible { background: rgba(255, 215, 90, 0.18); transform: scale(1.12); }
+.hud .emote-wrap.cool .emote-item { opacity: 0.45; }
+@keyframes emote-in { from { opacity: 0; transform: translateY(8px) scale(0.95); } }
+
+@media (max-width: 1000px) {
+  .hud .emote-wrap { right: 8px; bottom: calc(200px + env(safe-area-inset-bottom)); }
+  .hud .emote-btn { width: 48px; height: 48px; }
+  .hud .emote-grid { grid-template-columns: repeat(4, 52px); gap: 4px; padding: 8px; }
+  .hud .emote-item { width: 52px; height: 52px; }
+}
+
+/* สติกเกอร์อีโมจิข้างแบนเนอร์ชื่อ (ตำแหน่งตั้งจาก JS): เด้งออกจากชื่อ → ค้าง → จางหาย */
+.hud .emote-pop { position: absolute; z-index: 6; width: 72px; height: 72px; pointer-events: none; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.55)); transform-origin: left center; animation: emote-pop 2600ms ease-out forwards; }
+.hud .emote-pop.below { transform-origin: center top; animation-name: emote-pop-down; }
+@keyframes emote-pop { 0% { opacity: 0; transform: translateX(-24px) scale(0.3); } 10% { opacity: 1; transform: translateX(4px) scale(1.12); } 16% { transform: translateX(0) scale(1); } 85% { opacity: 1; transform: translateX(0) scale(1); } 100% { opacity: 0; transform: translateX(-8px) scale(0.85); } }
+@keyframes emote-pop-down { 0% { opacity: 0; transform: translateY(-16px) scale(0.3); } 10% { opacity: 1; transform: translateY(2px) scale(1.12); } 16% { transform: none; } 85% { opacity: 1; transform: none; } 100% { opacity: 0; transform: scale(0.85); } }
+@media (max-width: 1000px) { .hud .emote-pop { width: 56px; height: 56px; } }

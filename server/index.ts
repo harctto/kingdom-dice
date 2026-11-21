@@ -171,6 +171,8 @@ wss.on('connection', (ws, req) => {
         if (err) fail(err);
         return;
       }
+      case 'emote':
+        return r.emote(s, msg.e);
       case 'rematch': {
         const err = r.rematch(s);
         if (err) fail(err);

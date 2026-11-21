@@ -200,6 +200,12 @@ class Sfx {
   }
 
   // ---------- sound effects ----------
+  /** อีโมจิเด้งขึ้น */
+  pop(): void {
+    this.tone(520, 0.08, { type: 'sine', vol: 0.14 });
+    this.tone(880, 0.1, { type: 'sine', vol: 0.1, at: 0.05 });
+  }
+
   click(): void {
     this.tone(720, 0.05, { type: 'triangle', vol: 0.12 });
     this.tone(480, 0.07, { type: 'triangle', vol: 0.08, at: 0.012 });

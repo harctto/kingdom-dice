@@ -87,7 +87,7 @@ async function ensureGameView(first: GameState, firstTurnMs?: number): Promise<v
   try {
     const { GameView } = await import('./game/view.ts');
     if (!room || room.state === 'lobby') return; // ออกจากเกมระหว่างโหลด
-    const view = new GameView({ me, ...(room.match ? { match: true } : {}), send: (a) => net.send({ t: 'act', a }), rematch: () => net.send({ t: 'rematch' }), leave, getPing: () => net.latency, ...(import.meta.env.DEV ? { devEnd: () => net.send({ t: 'dev', a: 'end' }) } : {}) });
+    const view = new GameView({ me, ...(room.match ? { match: true } : {}), send: (a) => net.send({ t: 'act', a }), emote: (e) => net.send({ t: 'emote', e }), rematch: () => net.send({ t: 'rematch' }), leave, getPing: () => net.latency, ...(import.meta.env.DEV ? { devEnd: () => net.send({ t: 'dev', a: 'end' }) } : {}) });
     gv = view;
     if (import.meta.env.DEV) (window as unknown as { __view?: GameView }).__view = view; // ตัวช่วยดีบัก (dev เท่านั้น)
     document.getElementById('app')?.classList.add('game-mode');
@@ -217,6 +217,9 @@ net.onMessage = (msg) => {
           void ensureGameView(first.state, first.turnMs);
         }
       }
+      return;
+    case 'emote':
+      gv?.onEmote(msg.from, msg.e);
       return;
     case 'kicked':
       return reset(t('toast.removed'));

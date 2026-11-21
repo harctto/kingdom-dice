@@ -1,5 +1,6 @@
 import type { ClientMsg, GameActionMsg, JoinMode, RoomOpts } from '../shared/protocol.ts';
 import { DICE_IDS } from '../shared/dice.ts';
+import { isEmote } from '../shared/emotes.ts';
 import type { DiceId, TradeSide } from '../shared/types.ts';
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -113,6 +114,8 @@ export function parseClientMsg(raw: string): ClientMsg | null {
     }
     case 'pickDice':
       return typeof m.dice === 'string' && (DICE_IDS as readonly string[]).includes(m.dice) ? { t: 'pickDice', dice: m.dice as DiceId } : null;
+    case 'emote':
+      return isEmote(m.e) ? { t: 'emote', e: m.e } : null;
     case 'leave':
       return { t: 'leave' };
     case 'rematch':

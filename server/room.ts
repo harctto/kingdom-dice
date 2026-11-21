@@ -15,12 +15,16 @@ import {
 } from '../shared/constants.ts';
 import type { GameActionMsg, PlayerInfo, RoomOpts, RoomState, ServerMsg } from '../shared/protocol.ts';
 import { DICE_IDS } from '../shared/dice.ts';
+import { EMOTE_COOLDOWN_MS, type EmoteId, botReaction } from '../shared/emotes.ts';
 import { applyAction, createGame, publicState, standings, whoActs } from '../shared/rules.ts';
 import type { Action, DiceId, GameEvent, GameState, Rng } from '../shared/types.ts';
 import type { MatchInfo, MatchReport } from './platform/adapter.ts';
 import { type BotMemory, chooseAction, newBotMemory } from './bot.ts';
 import { pickBotName } from './botNames.ts';
 import { cryptoRng } from './rng.ts';
+
+/** บอทส่งอีโมจิหลัง event ประมาณนี้ (ให้ตรงกับตอนแอนิเมชันจ่ายเงินเล่นจบ) */
+const BOT_EMOTE_DELAY_MS = 2200;
 
 export interface Conn {
   send(msg: ServerMsg): void;
@@ -43,6 +47,8 @@ export interface Seat {
   afk: number;
   /** บอทเล่นแทนจนจบตา (เลข turn ของเกม) หลังหมดเวลา; -1 = ไม่มี */
   autoTurn: number;
+  /** เวลาที่ส่งอีโมจิล่าสุด (จำกัดความถี่) */
+  emoteAt?: number;
 }
 
 export type SeatResult = { seat: Seat } | { error: string };
@@ -89,6 +95,8 @@ export class Room {
   private botMem: BotMemory = newBotMemory();
   /** หน้าเลือกลูกเต๋า (null = ไม่ได้อยู่ช่วงเลือก). locked = ทุกที่นั่งได้ลูกเต๋าแล้ว กำลังโชว์ผลก่อนเริ่มเกมที่ endsAt */
   private pick: { picks: Map<number, DiceId>; endsAt: number; locked: boolean } | null = null;
+  /** อีโมจิของบอทที่รอส่ง (หน่วงให้แอนิเมชันของ event นั้นเล่นจบก่อน) */
+  private emoteQueue: { at: number; by: number; e: EmoteId }[] = [];
   private readonly clock: () => number;
   private readonly env: RoomEnv;
 
@@ -420,7 +428,19 @@ export class Room {
     this.botAt = this.clock() + BOT_DELAY_MS;
     this.turnAt = this.clock() + TURN_SEC * 1000;
     this.sendGameToAll(events);
+    // บอทตอบโต้ค่าเช่าก้อนใหญ่/การล้มละลาย (สุ่มด้วย crypto แยกจาก rng ของเกม: ไม่กระทบผลเกม)
+    const react = botReaction(events, (id) => this.seats[id]?.bot === true, (n) => randomInt(n));
+    if (react) this.emoteQueue.push({ at: this.clock() + BOT_EMOTE_DELAY_MS, ...react });
     if (state.phase.t === 'over') this.finish();
+  }
+
+  /** อีโมจิตอบโต้: ส่งต่อให้ทุกคนในห้อง; ถี่เกิน EMOTE_COOLDOWN_MS = ทิ้งเงียบ ๆ */
+  emote(seat: Seat, e: EmoteId, now: number = this.clock()): void {
+    if (this.state === 'lobby') return;
+    if (seat.emoteAt !== undefined && now - seat.emoteAt < EMOTE_COOLDOWN_MS) return;
+    seat.emoteAt = now;
+    const msg: ServerMsg = { t: 'emote', from: seat.id, e };
+    for (const s of this.occupied()) s.conn?.send(msg);
   }
 
   /** ใครต้อง action ตอนนี้ (ที่นั่ง) */
@@ -492,6 +512,7 @@ export class Room {
     this.stateAt = this.clock();
     this.pick = null;
     this.game = null;
+    this.emoteQueue = [];
     this.result = null;
     this.changed();
     return null;
@@ -516,6 +537,14 @@ export class Room {
     }
     if (dirty) this.fixHost();
     if (this.humans().length === 0) return this.close('empty');
+    if (this.emoteQueue.length) {
+      const due = this.emoteQueue.filter((q) => q.at <= now);
+      this.emoteQueue = this.emoteQueue.filter((q) => q.at > now);
+      for (const q of due) {
+        const s = this.seats[q.by];
+        if (s?.bot) this.emote(s, q.e, now);
+      }
+    }
 
     if (this.state === 'lobby') {
       if (now - this.stateAt > LOBBY_MAX_WAIT_SEC * 1000) return this.close('lobby timeout');

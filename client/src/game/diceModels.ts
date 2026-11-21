@@ -1,12 +1,11 @@
-// โมเดล 3D ของลูกเต๋า 12 แบบ (สร้างด้วยโค้ดทั้งหมด ไม่มีไฟล์ asset): ตัวลูกเต๋าลูกบาศก์มุมมนที่มี "แต้ม 1-6" เหมือนกันทุกแบบ
-// (rollDice หมุนลูกบาศก์ให้หงายแต้มตามที่ server ทอย) แต่สี/วัสดุ/ความมน/ของประดับที่มุมต่างกันตามความสามารถ
-// buildDie(id, size) → Group ใช้ในฉากเกม (scene.setDiceStyle) ; renderDiceThumbs() → รูปย่อสำหรับหน้าเลือกลูกเต๋า
+// โมเดล 3D ของลูกเต๋า: ลูกบาศก์มุมมนที่มี "แต้ม 1-6" (rollDice หมุนลูกบาศก์ให้หงายแต้มตามที่ server ทอย)
+// loadDie(id) = โมเดลจาก Blender ของลูกเต๋าแต่ละแบบ (GLB); buildDie(id) = ลูกเต๋าสร้างด้วยโค้ด ใช้เป็นลูกธรรมดา
+// และใช้แทนชั่วคราวระหว่างโหลด GLB (สีตาม LOOKS)
 
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { DICE_IDS } from '../../../shared/dice.ts';
 import type { DiceId } from '../../../shared/types.ts';
+import { loadGltf } from './assets.ts';
 
 interface Look {
   top: string;
@@ -101,217 +100,6 @@ function faceMaterials(key: DiceId | 'plain'): THREE.MeshPhysicalMaterial[] {
   return mats;
 }
 
-// ---------- ของประดับ (สร้างในหน่วยลูกเต๋าขนาด 1: +z ของแต่ละชิ้น = ทิศชี้ออกจากตัวลูกเต๋า) ----------
-
-const std = (color: string, metalness = 0.2, roughness = 0.45, extra: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial =>
-  new THREE.MeshStandardMaterial({ color, metalness, roughness, envMapIntensity: 2.4, ...extra });
-
-const GOLD = () => std('#f2c14e', 0.9, 0.28);
-const STEEL = () => std('#c8d0da', 0.85, 0.3);
-
-function mesh(geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[]): THREE.Mesh {
-  const m = new THREE.Mesh(geo, mat);
-  m.castShadow = true;
-  return m;
-}
-
-/** วางของประดับที่มุม (sx,sy,sz เป็น ±1) ให้ +z ชี้ออกนอกมุม; ext = ระยะจากกึ่งกลาง (หน่วยของมุมที่ผิวมนอยู่) */
-function atCorner(o: THREE.Object3D, sx: number, sy: number, sz: number, ext: number, lift = 0): THREE.Object3D {
-  const dir = new THREE.Vector3(sx, sy, sz).normalize();
-  const g = new THREE.Group();
-  g.position.set(sx, sy, sz).multiplyScalar(ext).addScaledVector(dir, lift);
-  g.lookAt(g.position.clone().add(dir));
-  g.add(o);
-  return g;
-}
-
-const cyl = (r: number, h: number, mat: THREE.Material, seg = 20): THREE.Mesh => {
-  const geo = new THREE.CylinderGeometry(r, r, h, seg);
-  geo.rotateX(Math.PI / 2); // แกนยาวไปตาม +z
-  return mesh(geo, mat);
-};
-
-function clover(): THREE.Object3D {
-  const g = new THREE.Group();
-  const leaf = std('#2fae52', 0, 0.4, { emissive: '#0c4a1c', emissiveIntensity: 0.4 });
-  for (let k = 0; k < 4; k++) {
-    const l = mesh(new THREE.SphereGeometry(0.06, 14, 10), leaf);
-    l.scale.set(1, 1, 0.85);
-    const a = (k * Math.PI) / 2 + Math.PI / 4;
-    l.position.set(Math.cos(a) * 0.065, Math.sin(a) * 0.065, 0.02);
-    g.add(l);
-  }
-  const stem = mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.12, 6), leaf);
-  stem.position.set(0.02, -0.09, 0.02);
-  stem.rotation.z = 0.4;
-  g.add(stem);
-  return g;
-}
-
-function ornaments(id: DiceId, ext: number): THREE.Object3D[] {
-  const out: THREE.Object3D[] = [];
-  switch (id) {
-    case 'golden': {
-      // ตะปูทองที่มุมทั้ง 8
-      const m = GOLD();
-      for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) out.push(atCorner(mesh(new THREE.SphereGeometry(0.075, 14, 10), m), sx, sy, sz, ext, 0.005));
-      break;
-    }
-    case 'luckySeven':
-      out.push(atCorner(clover(), -1, 1, 1, ext, 0.05), atCorner(clover(), 1, -1, -1, ext, 0.05));
-      break;
-    case 'merchant': {
-      // เหรียญทองติดที่มุม
-      for (const s of [1, -1]) {
-        // กองเหรียญทองซ้อนกัน 3 เหรียญ (เห็นเป็นแท่งเมื่อมองจากข้าง)
-        const coin = new THREE.Group();
-        for (let k = 0; k < 3; k++) {
-          const c = cyl(0.13, 0.05, GOLD());
-          c.position.z = 0.05 + k * 0.062;
-          c.rotation.z = k * 0.4;
-          coin.add(c);
-        }
-        out.push(atCorner(coin, -s, s, s, ext, 0.0));
-      }
-      break;
-    }
-    case 'builder': {
-      // โครงนั่งร้านเหล็กคลุมตามขอบทั้ง 12 + ปุ่มมุม
-      const bar = std('#8f979f', 0.8, 0.35);
-      const cap = std('#ffd23a', 0.2, 0.5);
-      const e = 0.525;
-      for (const a of [-1, 1]) for (const b of [-1, 1]) {
-        const bx = mesh(new THREE.CylinderGeometry(0.022, 0.022, 1.08, 8), bar);
-        bx.rotation.z = Math.PI / 2;
-        bx.position.set(0, a * e, b * e);
-        const by = mesh(new THREE.CylinderGeometry(0.022, 0.022, 1.08, 8), bar);
-        by.position.set(a * e, 0, b * e);
-        const bz = mesh(new THREE.CylinderGeometry(0.022, 0.022, 1.08, 8), bar);
-        bz.rotation.x = Math.PI / 2;
-        bz.position.set(a * e, b * e, 0);
-        out.push(bx, by, bz);
-      }
-      for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
-        const c = mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), cap);
-        c.position.set(sx * e, sy * e, sz * e);
-        out.push(c);
-      }
-      break;
-    }
-    case 'key': {
-      // พวงกุญแจ: ห่วง + ก้านกุญแจ + ฟัน
-      const brass = std('#d8a43a', 0.9, 0.3);
-      const k = new THREE.Group();
-      const ring = mesh(new THREE.TorusGeometry(0.1, 0.028, 10, 24), brass);
-      ring.position.z = 0.12;
-      const shaft = cyl(0.024, 0.34, brass, 10);
-      shaft.position.z = 0.3;
-      const t1 = mesh(new THREE.BoxGeometry(0.1, 0.035, 0.05), brass);
-      t1.position.set(0.05, 0, 0.44);
-      const t2 = mesh(new THREE.BoxGeometry(0.08, 0.035, 0.05), brass);
-      t2.position.set(0.04, 0, 0.36);
-      k.add(ring, shaft, t1, t2);
-      out.push(atCorner(k, -1, 1, 1, ext, 0.02));
-      break;
-    }
-    case 'tycoon': {
-      // หมวกทรงสูงที่มุม
-      const black = std('#15151a', 0.3, 0.25);
-      const hat = new THREE.Group();
-      const crown = cyl(0.09, 0.17, black);
-      crown.position.z = 0.1;
-      const brim = cyl(0.165, 0.025, black);
-      brim.position.z = 0.015;
-      const band = cyl(0.094, 0.035, GOLD());
-      band.position.z = 0.045;
-      hat.add(crown, brim, band);
-      out.push(atCorner(hat, -1, 1, 1, ext, 0.02), atCorner(hat.clone(), 1, -1, -1, ext, 0.02));
-      break;
-    }
-    case 'twin': {
-      // ลูกเต๋าจิ๋วฝาแฝดลอยอยู่ที่มุม
-      const mini = mesh(new RoundedBoxGeometry(0.36, 0.36, 0.36, 4, 0.08), faceMaterials('twin'));
-      mini.rotation.set(0.5, 0.7, 0.2);
-      mini.position.z = 0.22;
-      out.push(atCorner(mini, -1, 1, 1, ext, 0.05));
-      break;
-    }
-    case 'loaded': {
-      // ตุ้มตะกั่วที่มุมล่าง
-      const lead = std('#5a5f66', 0.7, 0.55);
-      for (const [sx, sz] of [[1, 1], [-1, -1]] as const) {
-        const w = mesh(new THREE.SphereGeometry(0.1, 16, 12), lead);
-        w.scale.set(1, 0.8, 1);
-        out.push(atCorner(w, sx, -1, sz, ext, 0.02));
-      }
-      const top = mesh(new THREE.OctahedronGeometry(0.07), std('#ff3a2a', 0.1, 0.3, { emissive: '#7a0a04', emissiveIntensity: 0.5 }));
-      out.push(atCorner(top, 1, 1, -1, ext, 0.04));
-      break;
-    }
-    case 'shield': {
-      // โล่ทรงว่าว 2 ใบที่มุมตรงข้าม
-      const shape = new THREE.Shape();
-      shape.moveTo(0, 0.22);
-      shape.lineTo(0.15, 0.15);
-      shape.lineTo(0.14, -0.04);
-      shape.quadraticCurveTo(0.1, -0.16, 0, -0.23);
-      shape.quadraticCurveTo(-0.1, -0.16, -0.14, -0.04);
-      shape.lineTo(-0.15, 0.15);
-      shape.closePath();
-      const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.09, bevelEnabled: true, bevelSize: 0.014, bevelThickness: 0.02, bevelSegments: 3 });
-      for (const s of [1, -1]) {
-        const sh = new THREE.Group();
-        const body = mesh(geo, std('#3a6fc0', 0.7, 0.3));
-        const boss = cyl(0.05, 0.05, GOLD(), 14);
-        boss.position.set(0, 0.02, 0.12);
-        sh.add(body, boss);
-        sh.rotation.z = s === 1 ? 0.3 : -0.3;
-        out.push(atCorner(sh, -s, s, s, ext, 0.02));
-      }
-      break;
-    }
-    case 'thief': {
-      // กริชปักที่มุม
-      const d = new THREE.Group();
-      const blade = new THREE.ConeGeometry(0.04, 0.34, 4);
-      blade.rotateX(Math.PI / 2);
-      const bl = mesh(blade, STEEL());
-      bl.position.z = 0.21;
-      const guard = mesh(new THREE.BoxGeometry(0.18, 0.03, 0.035), std('#2a2230', 0.4, 0.4));
-      guard.position.z = 0.03;
-      const hilt = cyl(0.025, 0.12, std('#7a1020', 0.2, 0.6), 8);
-      hilt.position.z = -0.04;
-      d.add(bl, guard, hilt);
-      d.rotation.z = Math.PI / 4;
-      out.push(atCorner(d, -1, 1, 1, ext, 0.0), atCorner(d.clone(), 1, 1, -1, ext, 0.0));
-      break;
-    }
-    case 'frost': {
-      // ผลึกน้ำแข็งแหลมที่ 4 มุม
-      const ice = std('#cdeeff', 0.1, 0.1, { transparent: true, opacity: 0.82, emissive: '#5ab6ee', emissiveIntensity: 0.25 });
-      for (const [sx, sy, sz] of [[1, 1, 1], [-1, 1, -1], [1, -1, -1], [-1, -1, 1]] as const) {
-        const geo = new THREE.ConeGeometry(0.075, 0.32, 5);
-        geo.rotateX(Math.PI / 2);
-        const spike = mesh(geo, ice);
-        spike.position.z = 0.14;
-        out.push(atCorner(spike, sx, sy, sz, ext, 0.0));
-      }
-      break;
-    }
-    case 'swap': {
-      // วงแหวนไขว้กัน 2 วง (สลับ)
-      const r1 = mesh(new THREE.TorusGeometry(0.83, 0.022, 8, 48), std('#ff9a3a', 0.6, 0.3));
-      const r2 = mesh(new THREE.TorusGeometry(0.83, 0.022, 8, 48), std('#3ee0cf', 0.6, 0.3));
-      r2.rotation.y = Math.PI / 2;
-      out.push(r1, r2);
-      break;
-    }
-    default:
-      break;
-  }
-  return out;
-}
-
 /** ลูกเต๋าหนึ่งลูก ขนาดขอบ = size (id = null → ลูกเต๋าธรรมดางาช้าง) */
 export function buildDie(id: DiceId | null, size: number): THREE.Group {
   const key = id ?? 'plain';
@@ -320,58 +108,28 @@ export function buildDie(id: DiceId | null, size: number): THREE.Group {
   const body = new THREE.Mesh(new RoundedBoxGeometry(1, 1, 1, 5, look.bevel), faceMaterials(key));
   body.castShadow = true;
   g.add(body);
-  if (id) {
-    const ext = 0.5 - look.bevel + look.bevel / Math.sqrt(3); // ระยะของจุดมุมที่ผิวมนอยู่ ต่อแกน
-    for (const o of ornaments(id, ext)) g.add(o);
-  }
   g.scale.setScalar(size);
   return g;
 }
 
-// ---------- รูปย่อสำหรับหน้าเลือกลูกเต๋า ----------
+// ---------- โมเดลจาก Blender ----------
 
-let thumbs: Promise<Map<DiceId, string>> | null = null;
-
-/** เรนเดอร์ลูกเต๋าทั้ง 12 แบบเป็นรูป PNG (data URL) ครั้งเดียวแล้วแคช: ใช้ renderer ชั่วคราวแล้วปล่อยทิ้งทันที */
-export function renderDiceThumbs(px = 256): Promise<Map<DiceId, string>> {
-  if (thumbs) return thumbs;
-  thumbs = new Promise((resolve) => {
-    const out = new Map<DiceId, string>();
-    try {
-      const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
-      r.setPixelRatio(1);
-      r.setSize(px, px);
-      r.toneMapping = THREE.ACESFilmicToneMapping;
-      r.toneMappingExposure = 1.12;
-      const scene = new THREE.Scene();
-      const pmrem = new THREE.PMREMGenerator(r);
-      scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      scene.environmentIntensity = 0.32;
-      scene.add(new THREE.HemisphereLight('#ffeed0', '#8a7a60', 1.1));
-      const sun = new THREE.DirectionalLight('#ffe6b8', 3);
-      sun.position.set(3, 5, 4);
-      scene.add(sun);
-      const fill = new THREE.DirectionalLight('#9ec4ff', 0.9);
-      fill.position.set(-4, 2, 2);
-      scene.add(fill);
-      const cam = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
-      cam.position.set(1.95, 1.8, 2.5);
-      cam.lookAt(0, 0, 0);
-      for (const id of DICE_IDS) {
-        const die = buildDie(id, 1);
-        die.rotation.set(0.1, 0.45, 0);
-        scene.add(die);
-        r.render(scene, cam);
-        out.set(id, r.domElement.toDataURL('image/png'));
-        scene.remove(die);
-      }
-      pmrem.dispose();
-      r.dispose();
-      r.forceContextLoss();
-    } catch (e) {
-      console.warn('dice thumbnails failed', e); // ไม่มีรูปย่อก็ใช้อีโมจิแทน
-    }
-    resolve(out);
+/**
+ * โมเดลลูกเต๋าที่ทำใน Blender (client/public/assets/dice/<id>.glb ขนาดขอบ 1, หน้า +y=1 -y=6 +x=3 -x=4 +z=2 -z=5 เหมือน buildDie)
+ * คืนสำเนาใหม่ทุกครั้ง (material ใช้ร่วมกัน); สร้างใหม่ได้ด้วย scripts/dice/ (ดู art/dice/)
+ */
+export async function loadDie(id: DiceId, size: number): Promise<THREE.Group> {
+  const g = await loadGltf(`dice/${id}.glb`);
+  const root = new THREE.Group();
+  const model = g.scene.clone(true);
+  model.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    m.castShadow = true;
+    const mat = m.material as THREE.MeshStandardMaterial;
+    mat.envMapIntensity = 1.4;
   });
-  return thumbs;
+  root.add(model);
+  root.scale.setScalar(size);
+  return root;
 }
