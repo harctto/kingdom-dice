@@ -476,7 +476,8 @@ export class Room {
       if (seat.bot || now < this.turnAt) return;
       // หมดเวลา: บอทเล่นแทนจนจบตา; หมดเวลาติดกันหลายครั้ง → รับที่นั่งถาวร
       seat.afk++;
-      seat.autoTurn = this.game.turn;
+      // ประมูลมีหลายรอบในตาเดียว: บอทตอบแค่ราคานี้ รอบถัดไปผู้เล่นต้องได้เวลาเต็มเอง (ไม่ผูกทั้งตา)
+      if (this.game.phase.t !== 'auction') seat.autoTurn = this.game.turn;
       if (seat.afk >= AFK_STRIKES_MAX) {
         seat.bot = true;
         seat.ready = true;

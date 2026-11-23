@@ -7,6 +7,7 @@ import type { DiceId, EventId, GameState, TradeSide } from '../../../shared/type
 import { h, toast } from '../dom.ts';
 import { sfx } from '../audio.ts';
 import { LANGS, getLang, onLang, setLang, sqName, t } from '../i18n.ts';
+import { camFollow } from './camSetting.ts';
 import { DICE_EMOJI, diceImage } from './diceUi.ts';
 import { EmotePicker } from './emotes.ts';
 import { EMBLEM, icon, type IconName } from './icons.ts';
@@ -666,6 +667,15 @@ export class Hud {
         { class: 'modal' },
         h('h2', {}, t('modal.menu')),
         h('p', { class: 'sub' }, t('modal.help')),
+        // ซูมกล้องตามอัตโนมัติ (เต๋า / ตัวหมากที่เดิน / ช่องที่ประมูล): สลับเปิด-ปิด จำค่าไว้
+        this.btn(
+          camFollow.get() ? t('hud.camFollowOn') : t('hud.camFollowOff'),
+          () => {
+            camFollow.set(!camFollow.get());
+            this.render();
+          },
+          camFollow.get() ? 'primary' : '',
+        ),
         alive ? this.btn(t('modal.forfeit'), () => (this.act({ t: 'forfeit' }), this.close()), 'danger') : null,
         this.o.devEnd ? this.btn(t('modal.endDev'), () => (this.o.devEnd?.(), this.close())) : null,
         this.btn(t('modal.leave'), () => this.o.leave()),

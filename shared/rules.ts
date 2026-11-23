@@ -462,7 +462,8 @@ function nextTurn(s: GameState, ev: GameEvent[]): void {
 function afterLanding(s: GameState, ev: GameEvent[]): void {
   const p = cur(s);
   if (p.bankrupt) return nextTurn(s, ev);
-  s.phase = s.rollAgain && !p.inJail ? { t: 'roll' } : { t: 'end' };
+  // ทอยได้ดับเบิลแล้วติดคุก ก็ยังได้ทอยต่อ (ทอยในคุก: ดับเบิล = ออก, ไม่ดับเบิล = จบตา)
+  s.phase = s.rollAgain ? { t: 'roll' } : { t: 'end' };
 }
 
 function sendToJail(s: GameState, ev: GameEvent[], p: PlayerState): void {
@@ -470,7 +471,6 @@ function sendToJail(s: GameState, ev: GameEvent[], p: PlayerState): void {
   p.pos = JAIL_POS;
   p.inJail = true;
   p.jailTurns = 0;
-  s.rollAgain = false;
   ev.push({ t: 'move', player: p.id, from, to: JAIL_POS });
   ev.push({ t: 'jail', player: p.id });
 }
@@ -527,7 +527,8 @@ function roll(s: GameState, ev: GameEvent[], rng: Rng, force: { d1?: number; dou
     s.doubles++;
     if (s.doubles >= 3) {
       sendToJail(s, ev, p);
-      s.phase = { t: 'end' };
+      s.rollAgain = true;
+      s.phase = { t: 'roll' };
       return;
     }
   } else {

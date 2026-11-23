@@ -189,13 +189,26 @@ describe('rolling and moving', () => {
     assert.deepEqual(s.phase, { t: 'roll' });
     assert.equal(s.current, 0);
   });
-  it('third doubles in a row sends you to jail without moving', () => {
+  it('third doubles in a row sends you to jail without moving, but you may still roll', () => {
     const s = setup();
     s.doubles = 2;
     const r = roll(s, 1, 1).state;
     assert.equal(player(r, 0).pos, 10);
     assert.equal(player(r, 0).inJail, true);
-    assert.deepEqual(r.phase, { t: 'end' });
+    assert.deepEqual(r.phase, { t: 'roll' });
+    assert.equal(r.current, 0);
+  });
+  it('the roll after a doubles jail: non-doubles ends the turn, doubles walks out with no extra roll', () => {
+    const s = setup();
+    s.doubles = 2;
+    const jailed = roll(s, 1, 1).state;
+    const stay = roll(jailed, 1, 2).state;
+    assert.equal(player(stay, 0).inJail, true);
+    assert.deepEqual(stay.phase, { t: 'end' });
+    const out = roll(jailed, 2, 2).state;
+    assert.equal(player(out, 0).inJail, false);
+    assert.equal(player(out, 0).pos, 14);
+    assert.equal(out.rollAgain, false);
   });
   it('passing Go pays $200', () => {
     const s = setup();
@@ -205,12 +218,17 @@ describe('rolling and moving', () => {
     assert.equal(player(r.state, 0).cash, 1700);
     assert.ok(r.events.some((e) => e.t === 'passGo'));
   });
-  it('Go To Jail square ends the turn in jail, even with doubles', () => {
+  it('Go To Jail square ends the turn in jail without doubles, but doubles still roll again', () => {
     const s = setup();
     at(s, 0, 28);
     const r = roll(s, 1, 1).state;
     assert.equal(player(r, 0).inJail, true);
-    assert.deepEqual(r.phase, { t: 'end' });
+    assert.deepEqual(r.phase, { t: 'roll' });
+    const t = setup();
+    at(t, 0, 27);
+    const n = roll(t, 1, 2).state;
+    assert.equal(player(n, 0).inJail, true);
+    assert.deepEqual(n.phase, { t: 'end' });
   });
   it('income tax is paid to the bank', () => {
     const s = setup();
@@ -1372,6 +1390,17 @@ describe('rounds and round events', () => {
     assert.equal(rentFor(s, 3, 0), 0);
     assert.ok(rentFor(s, 6, 0) > 0);
     assert.equal(player(roll(s, 1, 2).state, 0).cash, 1500); // ลงช่องสีน้ำตาลของคนอื่น: ไม่เสียค่าเช่า
+  });
+  it('drought on one set (dark blue) still charges rent on another set (green)', () => {
+    const s = setup(3);
+    own(s, 1, 31); // Pacific Avenue (เขียว)
+    s.event = { id: 'drought', until: 9, group: 'darkblue' };
+    at(s, 0, 29);
+    const r = rollRaw(s, 1, 1).state; // rollRaw: ไม่จ่ายค่าเช่าให้อัตโนมัติ
+    assert.equal(r.phase.t, 'rent');
+    const paid = act(r, { t: 'payRent', by: 0 }).state;
+    assert.ok(player(paid, 0).cash < 1500);
+    assert.equal(player(paid, 1).cash, 1500 + (1500 - player(paid, 0).cash));
   });
   it('drought picks a colour set', () => {
     const d = endRounds(setup(3), ints(2, 5), EVENT_FIRST_ROUND).state; // 2 = drought, group index 5 = yellow

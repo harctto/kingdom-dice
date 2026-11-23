@@ -211,6 +211,8 @@ export const th: Locale = {
     'hud.autoRoll': "ทอยอัตโนมัติ",
     'hud.autoRollOn': "ทอยอัตโนมัติ: เปิด",
     'hud.autoRollOff': "ทอยอัตโนมัติ: ปิด",
+    'hud.camFollowOn': "ซูมกล้องตามอัตโนมัติ: เปิด",
+    'hud.camFollowOff': "ซูมกล้องตามอัตโนมัติ: ปิด",
     'hud.clock': "เวลาเล่น",
     'hud.secs': "{s} วิ",
     'hud.outRank': "คุณจบอันดับ {n} ผลของคุณแน่นอนแล้ว ออกจากเกมได้เลย",

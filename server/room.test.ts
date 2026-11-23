@@ -269,6 +269,27 @@ describe('Game in a room', () => {
     assert.ok(g.seats.some((x) => x.bot && x.afk >= AFK_STRIKES_MAX), 'a seat that kept timing out became a bot');
   });
 
+  it('AFK in an auction: the bot answers that bid only, the next bid gets a full timer', () => {
+    const f = started();
+    const g = f.room.game!;
+    const bidder = g.players.find((p) => p.id !== g.current)!.id;
+    const seat = f.seats.find((x) => x.id === bidder)!;
+    const ids = g.players.map((p) => p.id);
+    g.phase = { t: 'auction', square: 1, bid: 0, bidder: null, order: ids, active: ids, turn: bidder };
+    // รอบแรก: หมดเวลา → บอทตอบแทนครั้งเดียว
+    f.c.advance(TURN_SEC + 1);
+    f.room.tick(f.c.now());
+    assert.equal(seat.afk, 1);
+    assert.notEqual(f.room.game, g, 'bot answered the first bid');
+    // รอบต่อมาถึงตาเดิมอีก: ต้องรอผู้เล่นเต็มเวลา ไม่ใช่ให้บอทตอบต่อทันที
+    const next = f.room.game!;
+    next.phase = { t: 'auction', square: 1, bid: 10, bidder: g.current, order: ids, active: ids, turn: bidder };
+    f.c.advance(BOT_DELAY_MS / 1000 + 0.1);
+    f.room.tick(f.c.now());
+    assert.equal(f.room.game, next, 'no auto answer inside the timer');
+    assert.equal(seat.afk, 1);
+  });
+
   it('the turn timer is 30 seconds', () => {
     assert.equal(TURN_SEC, 30);
   });

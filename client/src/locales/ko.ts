@@ -211,6 +211,8 @@ export const ko: Locale = {
     'hud.autoRoll': "자동 굴리기",
     'hud.autoRollOn': "자동 굴리기: 켬",
     'hud.autoRollOff': "자동 굴리기: 끔",
+    'hud.camFollowOn': "카메라 자동 줌: 켬",
+    'hud.camFollowOff': "카메라 자동 줌: 끔",
     'hud.clock': "게임 시간",
     'hud.secs': "{s}초",
     'hud.outRank': "{n}위로 확정되었습니다. 지금 나갈 수 있습니다.",

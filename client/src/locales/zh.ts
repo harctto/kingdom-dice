@@ -211,6 +211,8 @@ export const zh: Locale = {
     'hud.autoRoll': "自动掷骰",
     'hud.autoRollOn': "自动掷骰:开",
     'hud.autoRollOff': "自动掷骰:关",
+    'hud.camFollowOn': "镜头自动跟随缩放:开",
+    'hud.camFollowOff': "镜头自动跟随缩放:关",
     'hud.clock': "游戏时间",
     'hud.secs': "{s}秒",
     'hud.outRank': "你获得第 {n} 名,结果已确定,可以离开了。",

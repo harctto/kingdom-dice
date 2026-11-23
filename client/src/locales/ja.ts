@@ -211,6 +211,8 @@ export const ja: Locale = {
     'hud.autoRoll': "オートロール",
     'hud.autoRollOn': "オートロール: ON",
     'hud.autoRollOff': "オートロール: OFF",
+    'hud.camFollowOn': "カメラ自動ズーム: ON",
+    'hud.camFollowOff': "カメラ自動ズーム: OFF",
     'hud.clock': "プレイ時間",
     'hud.secs': "{s}秒",
     'hud.outRank': "{n}位で確定しました。いつでも退出できます。",

@@ -9,6 +9,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { SQUARES, groupSquares } from '../../../shared/board.ts';
 import type { DiceId, Group, GameState } from '../../../shared/types.ts';
 import { animationClips, characterModel, fit, hexModel, shadowed } from './assets.ts';
+import { camFollow } from './camSetting.ts';
 import { buildDie, loadDie } from './diceModels.ts';
 import { buildStation } from './stations.ts';
 import { HALF, SC, SIDE_D, TILE_H, seatStyle, tilePlace } from './layout.ts';
@@ -1105,8 +1106,8 @@ export class GameScene {
 
   /** ซูมกล้องเข้าหาเต๋ากลางบอร์ดระหว่างทอย (คงท่านี้ไว้จนกว่าจะเรียก endDiceCam หรือ followWhile ต่อ) */
   async diceCam(action: () => Promise<void>): Promise<void> {
-    if (this.following) return action();
-    this.preZoom ??= { pos: this.camera.position.clone(), target: this.controls.target.clone() };
+    if (this.following || !camFollow.get()) return action();
+    this.preZoom ??={ pos: this.camera.position.clone(), target: this.controls.target.clone() };
     this.controls.enabled = false;
     const dir = this.camera.position.clone().sub(this.controls.target).normalize();
     dir.y = Math.max(dir.y, 0.7);
@@ -1145,7 +1146,7 @@ export class GameScene {
   /** ซูมเข้าไปตามตัวละครระหว่างที่ action (เดิน/กระโดด) ทำงาน แล้วซูมออกกลับท่าเดิม */
   async followWhile(id: number, action: () => Promise<void>): Promise<void> {
     const piece = this.pieces.get(id);
-    if (!piece || this.following) return action();
+    if (!piece || this.following || !camFollow.get()) return action();
     const saved = this.preZoom ?? { pos: this.camera.position.clone(), target: this.controls.target.clone() };
     this.preZoom = null;
     const dir = this.camera.position.clone().sub(this.controls.target).normalize();
@@ -1242,11 +1243,13 @@ export class GameScene {
     if (sq === null) {
       const saved = this.preFocus;
       this.preFocus = null;
+      if (!saved) return; // ไม่ได้ซูมไว้ (ปิดซูมตาม หรืออยู่ระหว่างตามตัวละคร) = ไม่ต้องซูมออก
       const back = this.userMoved && saved ? saved : this.framePose();
       await this.flyTo(back.pos, back.target, 750);
       this.controls.enabled = true;
       return;
     }
+    if (!camFollow.get()) return; // ปิดซูมตาม: จำช่องไว้เฉย ๆ ไม่ขยับกล้อง
     if (wasNull) this.preFocus = this.preZoom ?? { pos: this.camera.position.clone(), target: this.controls.target.clone() };
     this.preZoom = null;
     const p = tilePlace(sq);

@@ -212,6 +212,8 @@ export const en: Locale = {
     'hud.autoRoll': "Auto roll",
     'hud.autoRollOn': "Auto roll: ON",
     'hud.autoRollOff': "Auto roll: OFF",
+    'hud.camFollowOn': "Camera auto-zoom: ON",
+    'hud.camFollowOff': "Camera auto-zoom: OFF",
     'hud.clock': "Game time",
     'hud.secs': "{s}s",
     'hud.outRank': "You finished #{n}. Your result is final: you can leave now.",
