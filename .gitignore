@@ -8,3 +8,4 @@ pending-results.json
 .naka-pending.json
 .impeccable
 store-assets/_src/_serve.cjs
+.game-log.sqlite*

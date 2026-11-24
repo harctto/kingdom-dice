@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { MAX_PAYLOAD, MSG_PER_SEC, TICK_MS } from '../shared/constants.ts';
 import type { ServerMsg } from '../shared/protocol.ts';
+import { handleAdminLogs } from './adminLogs.ts';
+import { createGameLog } from './gamelog.ts';
 import { createAdapter } from './platform/create.ts';
 import type { Conn, Room, Seat } from './room.ts';
 import { RoomManager } from './rooms.ts';
@@ -20,7 +22,10 @@ const PORT = Number(argVal('--port') ?? process.env.PORT ?? 2567);
 const TRUST_PROXY = process.env.TRUST_PROXY === '1';
 
 const adapter = createAdapter(process.env.PLATFORM);
+const gameLog = createGameLog(process.env, DEV);
 const manager = new RoomManager(Date.now, {
+  log: gameLog.writer ?? undefined,
+  platform: process.env.PLATFORM ?? 'local',
   allowBots: DEV, // ห้องปกติโหมดจริงต้องเป็นคนครบ 4 (match จากแพลตฟอร์มเติมบอทเองเสมอ)
   onResult: (ranking) => void adapter.saveResult('room', ranking.map((r) => ({ playerId: String(r.playerId), rank: r.rank }))),
   onMatch: (report) => void adapter.reportMatch?.(report),
@@ -47,6 +52,13 @@ const MIME: Record<string, string> = {
 const server = http.createServer((req, res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://localhost');
+    if (url.pathname.startsWith('/admin/logs')) {
+      void handleAdminLogs(req, res, url, { reader: gameLog.reader, token: process.env.ADMIN_TOKEN, dev: DEV }).catch(() => {
+        if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain' });
+        res.end('Error');
+      });
+      return;
+    }
     let rel = decodeURIComponent(url.pathname);
     if (rel.endsWith('/')) rel += 'index.html';
     const file = path.normalize(path.join(DIST, rel));
@@ -197,5 +209,5 @@ wss.on('connection', (ws, req) => {
 setInterval(() => manager.tick(), TICK_MS);
 
 server.listen(PORT, () => {
-  console.log(`[server] http+ws on :${PORT}${DEV ? ' (dev)' : ''} platform=${process.env.PLATFORM ?? 'local'}`);
+  console.log(`[server] http+ws on :${PORT}${DEV ? ' (dev)' : ''} platform=${process.env.PLATFORM ?? 'local'} gamelog=${gameLog.describe}`);
 });

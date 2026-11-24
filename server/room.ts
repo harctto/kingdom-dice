@@ -1,4 +1,4 @@
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import {
   AVATAR_COUNT,
   AFK_STRIKES_MAX,
@@ -22,6 +22,7 @@ import type { MatchInfo, MatchReport } from './platform/adapter.ts';
 import { type BotMemory, chooseAction, newBotMemory } from './bot.ts';
 import { pickBotName } from './botNames.ts';
 import { cryptoRng } from './rng.ts';
+import type { EntrySource, GameLogger } from './gamelog.ts';
 
 /** บอทส่งอีโมจิหลัง event ประมาณนี้ (ให้ตรงกับตอนแอนิเมชันจ่ายเงินเล่นจบ) */
 const BOT_EMOTE_DELAY_MS = 2200;
@@ -66,6 +67,10 @@ export interface RoomEnv {
   onResult?: (result: { playerId: number; rank: number }[]) => void;
   /** ห้องของ match จากแพลตฟอร์ม: ถูกเรียกครั้งเดียวเมื่อจบ (อันดับเฉพาะผู้เล่นใน roster) */
   onMatch?: (report: MatchReport) => void;
+  /** บันทึกประวัติเกม (action/event ทุกตา) ไว้ย้อนดู; ไม่ตั้ง = ไม่บันทึก */
+  log?: GameLogger;
+  /** ชื่อแพลตฟอร์ม (local/naka) เก็บไว้ในประวัติ */
+  platform?: string;
 }
 
 function clampAvatar(v: number): number {
@@ -92,6 +97,7 @@ export class Room {
   private botAt = 0;
   private turnAt = 0; // เวลาที่ผู้ถึงตาต้องตัดสินใจก่อน (ms ตาม clock)
   private gameAt = 0; // เวลาที่เกมเริ่ม (ms ตาม clock)
+  private matchId: string | null = null; // id ของเกมนี้ในบันทึกประวัติ (null = ยังไม่เริ่ม/ไม่ได้บันทึก)
   private botMem: BotMemory = newBotMemory();
   /** หน้าเลือกลูกเต๋า (null = ไม่ได้อยู่ช่วงเลือก). locked = ทุกที่นั่งได้ลูกเต๋าแล้ว กำลังโชว์ผลก่อนเริ่มเกมที่ endsAt */
   private pick: { picks: Map<number, DiceId>; endsAt: number; locked: boolean } | null = null;
@@ -384,8 +390,42 @@ export class Room {
     this.turnAt = this.clock() + TURN_SEC * 1000;
     this.gameAt = this.clock();
     this.botMem = newBotMemory();
+    this.logStart(pk.picks);
     this.broadcast();
     this.sendGameToAll([]);
+  }
+
+  /** เริ่มบันทึกประวัติเกม (log พังต้องไม่กระทบเกม) */
+  private logStart(picks: Map<number, DiceId>): void {
+    const log = this.env.log;
+    if (!log) return;
+    try {
+      this.matchId = randomUUID();
+      log.start({
+        id: this.matchId,
+        room: this.code,
+        startedAt: this.gameAt,
+        platform: this.env.platform ?? 'local',
+        players: this.occupied().map((s) => ({ id: s.id, name: s.name, bot: s.bot, dice: picks.get(s.id), ...(s.userId ? { userId: s.userId } : {}) })),
+      });
+    } catch (e) {
+      this.matchId = null;
+      console.error('[gamelog] start failed:', e);
+    }
+  }
+
+  /** บันทึก action + event ที่เกิดจาก action นั้น (round/turn = ของตาที่เล่น action นี้ ก่อนเปลี่ยนตา) */
+  private logStep(before: GameState, action: Action, source: EntrySource, events: GameEvent[]): void {
+    if (!this.env.log || !this.matchId) return;
+    try {
+      const base = { ts: this.clock(), round: before.round, turn: before.turn };
+      this.env.log.record(this.matchId, [
+        { ...base, kind: 'action', actor: action.by, source, data: action },
+        ...events.map((e) => ({ ...base, kind: 'event' as const, actor: null, source: 'system' as const, data: e })),
+      ]);
+    } catch (e) {
+      console.error('[gamelog] record failed:', e);
+    }
   }
 
   /** จบเกม (ผู้ชนะครบ หรือ dev) → ส่งอันดับทุกคนออกไปครั้งเดียว */
@@ -396,6 +436,14 @@ export class Room {
     this.stateAt = this.clock();
     if (this.game) {
       this.result = standings(this.game);
+      if (this.env.log && this.matchId) {
+        try {
+          this.env.log.end(this.matchId, { endedAt: this.clock(), winner: this.game.winner, standings: this.result });
+        } catch (e) {
+          console.error('[gamelog] end failed:', e);
+        }
+        this.matchId = null;
+      }
       this.env.onResult?.(this.result);
       this.reportMatch(this.result);
     }
@@ -415,10 +463,12 @@ export class Room {
   /** action จากผู้เล่น (server ใส่ `by` เองจากที่นั่ง) คืน error หรือ null */
   act(seat: Seat, a: GameActionMsg): string | null {
     if (this.state !== 'playing' || !this.game) return 'No game is running';
-    const r = applyAction(this.game, { ...a, by: seat.id } as Action, this.rng);
+    const action = { ...a, by: seat.id } as Action;
+    const r = applyAction(this.game, action, this.rng);
     if (!r.ok) return r.error;
     seat.afk = 0; // ผู้เล่นยังอยู่
     seat.autoTurn = -1;
+    this.logStep(this.game, action, 'human', r.events);
     this.commit(r.state, r.events);
     return null;
   }
@@ -486,10 +536,18 @@ export class Room {
     } else if (now < this.botAt) {
       return;
     }
-    let r = applyAction(this.game, chooseAction(this.game, seat.id, this.botMem, seat.bot), this.rng); // AFK (คนจริง) ไม่ใช้สกิลแทนเจ้าของ
-    if (!r.ok) r = applyAction(this.game, { t: 'forfeit', by: seat.id }, this.rng); // กันเกมค้างถ้าบอทเลือกพลาด
-    if (r.ok) this.commit(r.state, r.events);
-    else this.botAt = now + BOT_DELAY_MS;
+    const before = this.game;
+    const source: EntrySource = seat.bot ? 'bot' : 'afk'; // afk = คนจริงที่หมดเวลา บอทเล่นแทนจนจบตา
+    let action = chooseAction(before, seat.id, this.botMem, seat.bot); // AFK (คนจริง) ไม่ใช้สกิลแทนเจ้าของ
+    let r = applyAction(before, action, this.rng);
+    if (!r.ok) {
+      action = { t: 'forfeit', by: seat.id }; // กันเกมค้างถ้าบอทเลือกพลาด
+      r = applyAction(before, action, this.rng);
+    }
+    if (r.ok) {
+      this.logStep(before, action, source, r.events);
+      this.commit(r.state, r.events);
+    } else this.botAt = now + BOT_DELAY_MS;
   }
 
   private sendGameToAll(events: GameEvent[]): void {
