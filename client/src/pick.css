@@ -1,7 +1,7 @@
 /* หน้าเลือกลูกเต๋า 13 แบบ (อิงรูปอ้างอิง): พื้นหลังเป็นบอร์ดเกม (board_bg.jpg) + แผงกระจกเข้ม + กรอบทองรอบนอก, ป้ายหัวเรื่อง, นาฬิกาทอง, การ์ด 4x3, ปุ่มเขียวมีปีก + ปุ่มแดงขอบเหล็ก
    ชิ้นภาพ: /assets/ui/pick/*.png (ตัดจากรูปอ้างอิงด้วย scripts/dice/cut_pick_ui.py) ค่า slice ของ border-image อ้างอิงพิกเซลในรูปเหล่านั้น */
 
-.pick-screen { display: flex; width: 100%; max-width: 1240px; height: calc(100dvh - 32px); margin: auto; isolation: isolate; /* ให้ ::before (z -1) วาดเหนือพื้นของ body */ }
+.pick-screen { display: flex; width: 100%; height: calc(100dvh - 32px); margin: auto; isolation: isolate; /* ให้ ::before (z -1) วาดเหนือพื้นของ body */ }
 /* ทั้งหน้าพอดีจอ ไม่ต้องเลื่อน: ส่วนหัว/นาฬิกา/ปุ่มสูงคงที่ ตารางการ์ดกินพื้นที่ที่เหลือ */
 #app:has(> .pick-screen) { padding-top: 16px; padding-bottom: 16px; }
 /* พื้นหลังทั้งหน้า = ภาพบอร์ดเกมจริง (เรนเดอร์จากฉาก 3D) เบลอ+หรี่เล็กน้อย แทนพื้นไม้น้ำตาลของ body */
@@ -77,7 +77,7 @@
 @keyframes pt-pulse { 50% { transform: scale(1.12); text-shadow: 0 2px 0 #140a03, 0 0 16px rgba(255, 90, 60, 0.8); } }
 
 /* ---------- การ์ด ---------- */
-.dice-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(min-content, 1fr)); gap: clamp(8px, 1.6vh, 14px) 16px; padding: 6px 4px; text-align: left; overflow-y: auto; }
+.dice-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(min-content, 1fr)); gap: clamp(8px, 1.6vh, 14px) 16px; padding: 6px 4px; text-align: left; overflow: hidden auto; /* กรอบเรืองแสง/ป้ายเจ้าของล้นการ์ดเล็กน้อย: ไม่ให้เกิดแถบเลื่อนแนวนอน */ }
 @media (min-width: 1500px) and (min-height: 681px) { .dice-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(min-content, 1fr)); } }
 .dice-card {
   position: relative;
@@ -229,7 +229,7 @@
 }
 
 /* ---------- จอเตี้ย: ย่อหัว/นาฬิกา ---------- */
-@media (max-height: 860px) {
+@media (max-height: 940px) {
   .pick-head { padding: 4px 24px 6px; }
   .pick-title { font-size: clamp(22px, 3.6vh, 32px); }
   .pick-sub { margin-top: 2px; font-size: 12.5px; }

@@ -22,7 +22,7 @@ import { h } from './dom.ts';
 import { sfx } from './audio.ts';
 import { onLang, t, tr } from './i18n.ts';
 import type { GameView } from './game/view.ts';
-import { takeLaunchToken, toPlatform } from './naka-platform.client.ts';
+import { embedded, takeLaunchToken, toPlatform } from './naka-platform.client.ts';
 
 type RoomMsg = Extract<ServerMsg, { t: 'room' }>;
 
@@ -74,6 +74,7 @@ const platformReady = () => {
 let me = -1;
 let room: RoomMsg | null = null;
 let resuming = false;
+let left = false; // กดออกใน iframe ของ platform แล้ว: คงจอเดิมไว้จน platform พากลับ lobby
 
 // ---------- หน้าเกม 3D (โหลดแบบ lazy: เมนู/ห้องรอไม่ต้องรอ three.js) ----------
 let gv: GameView | null = null;
@@ -122,6 +123,13 @@ const view = (): RoomView | null => (room ? { room, me, send: (m) => net.send(m)
 function leave(): void {
   net.send({ t: 'leave' });
   if (naka) toPlatform({ type: 'leave' });
+  if (naka && embedded) {
+    // ไม่วาดหน้ารองรับ (กันกระพริบก่อน platform เปลี่ยนหน้า) และไม่รับข้อความจาก server อีก
+    left = true;
+    writeSession(null);
+    session = null;
+    return;
+  }
   reset(naka ? t('naka.left') : undefined);
 }
 
@@ -186,6 +194,7 @@ net.onStatus = (status) => {
 };
 
 net.onMessage = (msg) => {
+  if (left) return;
   switch (msg.t) {
     case 'welcome':
       me = msg.you;
