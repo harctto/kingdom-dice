@@ -658,7 +658,7 @@ function springTrap(s: GameState, ev: GameEvent[], p: PlayerState): void {
   p.cash -= amount;
   P(s, tr.owner).cash += amount;
   ev.push({ t: 'trap', player: p.id, owner: tr.owner, square: tr.square, amount });
-  if (amount > 0) ev.push({ t: 'pay', from: p.id, to: tr.owner, amount, reason: 'skill' });
+  if (amount > 0) ev.push({ t: 'pay', from: p.id, to: tr.owner, amount, reason: 'trap' });
 }
 
 /** จ่ายเงิน. true = จ่ายแล้ว, false = เงินไม่พอ (เข้า phase debt) */

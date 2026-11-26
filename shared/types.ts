@@ -171,7 +171,7 @@ export type Action =
   /** กดใช้ความสามารถของลูกเต๋า: thief/frost/swap ต้องระบุ target = id ผู้เล่น, loaded = แต้ม 1-6, blockade/trap = ช่อง 0-39 */
   | { t: 'useSkill'; by: number; target?: number };
 
-export type PayReason = 'rent' | 'tax' | 'card' | 'fine' | 'debt' | 'fee' | 'event' | 'skill';
+export type PayReason = 'rent' | 'tax' | 'card' | 'fine' | 'debt' | 'fee' | 'event' | 'skill' | 'trap';
 
 export type GameEvent =
   | { t: 'roll'; player: number; dice: [number, number] }

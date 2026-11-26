@@ -257,6 +257,7 @@ export const ko: Locale = {
     'banner.event': "{name}!",
     'why.event': "도적",
     'why.skill': "도난",
+    'why.trap': "함정",
     'hud.round': "{n}라운드",
     'hud.skillPick': "‘{skill}’ 대상을 선택",
     'hud.squarePick': "보드의 칸을 눌러 ‘{skill}’ 사용",

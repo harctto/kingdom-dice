@@ -1939,7 +1939,7 @@ describe('trap die', () => {
     assert.equal(player(r.state, 0).cash, 1500 + TRAP_AMOUNT);
     const k = r.events.findIndex((e) => e.t === 'trap');
     assert.deepEqual(r.events[k], { t: 'trap', player: 1, owner: 0, square: 7, amount: TRAP_AMOUNT });
-    assert.deepEqual(r.events[k + 1], { t: 'pay', from: 1, to: 0, amount: TRAP_AMOUNT, reason: 'skill' });
+    assert.deepEqual(r.events[k + 1], { t: 'pay', from: 1, to: 0, amount: TRAP_AMOUNT, reason: 'trap' });
   });
   it('passing over the trap does not trigger it', () => {
     const s = trapped(7);

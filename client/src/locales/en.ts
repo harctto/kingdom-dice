@@ -258,6 +258,7 @@ export const en: Locale = {
     'banner.event': "{name}!",
     'why.event': "bandits",
     'why.skill': "stolen",
+    'why.trap': "trap",
     'hud.round': "Round {n}",
     'hud.skillPick': "Pick a target for {skill}",
     'hud.squarePick': "Tap a square on the board for {skill}",

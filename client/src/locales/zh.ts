@@ -257,6 +257,7 @@ export const zh: Locale = {
     'banner.event': "{name}!",
     'why.event': "劫匪",
     'why.skill': "被偷",
+    'why.trap': "陷阱",
     'hud.round': "第 {n} 轮",
     'hud.skillPick': "为「{skill}」选择目标",
     'hud.squarePick': "点击棋盘上的格子来使用「{skill}」",

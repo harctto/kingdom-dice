@@ -257,6 +257,7 @@ export const ja: Locale = {
     'banner.event': "{name}!",
     'why.event': "山賊",
     'why.skill': "盗難",
+    'why.trap': "罠",
     'hud.round': "ラウンド {n}",
     'hud.skillPick': "「{skill}」の対象を選択",
     'hud.squarePick': "盤面のマスをタップして「{skill}」を使う",

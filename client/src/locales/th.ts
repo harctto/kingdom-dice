@@ -257,6 +257,7 @@ export const th: Locale = {
     'banner.event': "{name}!",
     'why.event': "โจรปล้น",
     'why.skill': "ถูกขโมย",
+    'why.trap': "โดนกับดัก",
     'hud.round': "รอบที่ {n}",
     'hud.skillPick': "เลือกเป้าหมายของ {skill}",
     'hud.squarePick': "แตะช่องบนกระดานเพื่อใช้ {skill}",
