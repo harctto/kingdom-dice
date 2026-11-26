@@ -23,6 +23,8 @@ export interface HudOptions {
   /** เฉพาะโหมด dev: จบเกมทันที */
   devEnd?: () => void;
   resetCamera?: () => void;
+  /** เข้า/ออกโหมดแตะเลือกช่องให้ลูกเต๋า (view วาดไฮไลต์ช่องที่เลือกได้ใหม่จาก squareChoices()) */
+  onSquarePick?: () => void;
   getPing?: () => number;
   /** match จากแพลตฟอร์ม: ไม่มี rematch */
   match?: boolean;
@@ -35,7 +37,7 @@ const money = (n: number) => `$${n}`;
 const HIDE_DOCK = new Set(['ride', 'skipRail', 'rollFate', 'pickCard', 'roll', 'payJail', 'useJailCard', 'buy', 'decline', 'auction', 'bid', 'pass', 'payRent', 'payDebt', 'endTurn', 'bankrupt', 'acceptTrade', 'rejectTrade', 'cancelTrade', 'useSkill']);
 
 /** ไอคอนสกิล (ปุ่มในแผงล่าง) และอีโมจิประจำอีเวนต์/สกิล (ป้ายบนแบนเนอร์ / ชิปอีเวนต์) */
-const DICE_ICON: Partial<Record<DiceId, IconName>> = { twin: 'dice', loaded: 'dice', shield: 'shield', thief: 'bag', frost: 'chain', swap: 'swap' };
+const DICE_ICON: Partial<Record<DiceId, IconName>> = { twin: 'dice', loaded: 'dice', shield: 'shield', thief: 'bag', frost: 'chain', swap: 'swap', blockade: 'castle', trap: 'sword' };
 export const EVENT_EMOJI: Record<EventId, string> = { festival: '🎉', boom: '📈', drought: '🌵', bandits: '🏴‍☠️' };
 
 const AUTO_KEY = 'kingdom.autoRoll';
@@ -72,8 +74,8 @@ export class Hud {
   private chipEl = h('div', { class: 'round-chip' });
   /** แผงลูกเต๋าของทุกคน (ด้านขวาใต้ Chronicles): รูปโมเดลลูกเต๋า + เลขเทิร์นที่เหลือทับรูป + ชี้ดูความสามารถ */
   private diceRack = h('div', { class: 'dice-rack' });
-  /** กำลังเลือกตัวเลือกของลูกเต๋าที่กดใช้ (แผงล่างแสดงรายชื่อผู้เล่น / ปุ่มแต้ม 1-6) */
-  private skillPick: 'player' | 'value' | null = null;
+  /** กำลังเลือกตัวเลือกของลูกเต๋าที่กดใช้ (แผงล่างแสดงรายชื่อผู้เล่น / ปุ่มแต้ม 1-6 / ให้แตะช่องบนกระดาน) */
+  private skillPick: 'player' | 'value' | 'square' | null = null;
   private clockStart: number | null = null;
   private autoRoll = readAuto();
   private autoKey = '';
@@ -407,7 +409,8 @@ export class Hud {
       const st = seatStyle(p.id);
       const name = t(`dice.${id}.name`);
       const who = this.name(p.id);
-      const status = info.kind === 'passive' ? t('rack.passive') : p.cooldown > 0 ? t('rack.cooldown', { n: p.cooldown }) : t('rack.ready');
+      // cooldown < 0 = server ซ่อนค่าจริง (กับดักของคนอื่น)
+      const status = info.kind === 'passive' ? t('rack.passive') : p.cooldown < 0 ? t('rack.hidden') : p.cooldown > 0 ? t('rack.cooldown', { n: p.cooldown }) : t('rack.ready');
       const ready = info.kind === 'active' && p.cooldown === 0 && !p.bankrupt;
       return h(
         'div',
@@ -435,7 +438,7 @@ export class Hud {
         const nm = `${info?.name ?? t('hud.player', { n: p.id + 1 })}${p.id === this.o.me ? ` ${t('hud.you')}` : ''}${info?.bot ? ' 🤖' : ''}`;
         const tags = p.bankrupt ? t('hud.bankrupt') : [p.inJail ? t('hud.jail') : '', p.frozen ? t('hud.frozen') : '', info && !info.connected ? t('hud.offline') : ''].filter(Boolean).join(' · ');
         const diceName = p.dice ? t(`dice.${p.dice}.name`) : '';
-        const diceTip = p.dice ? `${DICE[p.dice].kind === 'active' ? (p.cooldown > 0 ? t('hud.diceCd', { dice: diceName, n: p.cooldown }) : t('hud.diceReady', { dice: diceName })) : diceName}: ${t(`dice.${p.dice}.desc`)}` : '';
+        const diceTip = p.dice ? `${DICE[p.dice].kind === 'active' && p.cooldown >= 0 ? (p.cooldown > 0 ? t('hud.diceCd', { dice: diceName, n: p.cooldown }) : t('hud.diceReady', { dice: diceName })) : diceName}: ${t(`dice.${p.dice}.desc`)}` : '';
         // ธงด้านซ้ายเป็นรูปจาก reference; กล่องด้านขวาสร้างด้วย CSS เอง (จัดกึ่งกลางด้วย flex ตรงทุกขนาด)
         const b = h(
           'button',
@@ -507,6 +510,12 @@ export class Hud {
         kids.push(h('div', { class: 'dock-note' }, t('hud.valuePick')));
         for (let v = 1; v <= 6; v++) kids.push(this.btn(String(v), () => done(v), 'chipbtn die-pick'));
         kids.push(this.plank(t('modal.close'), () => ((this.skillPick = null), this.render()), { icon: 'close' }));
+        return put();
+      }
+      if (usable && this.skillPick === 'square') {
+        // เลือกช่อง: แตะช่องบนกระดาน (view ส่งต่อมาที่ pickSquare)
+        kids.push(h('div', { class: 'dock-note' }, t('hud.squarePick', { skill: dname })));
+        kids.push(this.plank(t('modal.close'), () => this.cancelSquarePick(), { icon: 'close' }));
         return put();
       }
       const targets = usable && this.skillPick === 'player' ? skillTargets(s, me) : [];
@@ -618,6 +627,29 @@ export class Hud {
     put();
   }
 
+  /** ช่องที่แตะเลือกได้ตอนนี้ (ว่าง = ไม่ได้อยู่ในโหมดเลือกช่อง) ใช้ไฮไลต์บนกระดาน */
+  squareChoices(): number[] {
+    const s = this.state;
+    if (!s || this.skillPick !== 'square' || skillBlocker(s, this.o.me) !== null) return [];
+    return skillTargets(s, this.o.me);
+  }
+
+  /** แตะช่องบนกระดาน: ถ้ากำลังเลือกช่องให้ลูกเต๋าและช่องนั้นใช้ได้ = ส่ง useSkill แล้วคืน true */
+  pickSquare(i: number): boolean {
+    if (this.skillPick !== 'square') return false;
+    if (!this.squareChoices().includes(i)) return true; // อยู่ในโหมดเลือก: แตะช่องที่ใช้ไม่ได้ = ไม่ทำอะไร
+    this.skillPick = null;
+    this.o.onSquarePick?.();
+    this.act({ t: 'useSkill', target: i });
+    return true;
+  }
+
+  private cancelSquarePick(): void {
+    this.skillPick = null;
+    this.o.onSquarePick?.();
+    this.render();
+  }
+
   /** ปุ่มสกิลฮีโร่ของเรา (null = ใช้ไม่ได้ตอนนี้ / ใช้ไปแล้ว). สกิลที่ต้องมีเป้าหมายจะเปิดรายชื่อผู้เล่นให้เลือกก่อน */
   private skillBtn(s: GameState): HTMLElement | null {
     const mine = s.players.find((p) => p.id === this.o.me);
@@ -627,6 +659,7 @@ export class Hud {
       if (arg === 'none') this.act({ t: 'useSkill' });
       else {
         this.skillPick = arg;
+        if (arg === 'square') this.o.onSquarePick?.();
         this.render();
       }
     }, { variant: 'iron', ...(DICE_ICON[mine.dice] ? { icon: DICE_ICON[mine.dice] as IconName } : {}) });

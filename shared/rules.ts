@@ -3,7 +3,7 @@
 
 import { BOARD_SIZE, GO_TO_JAIL_POS, JAIL_POS, RAILROADS, SQUARES, UTILITIES, groupSquares, isOwnable, square } from './board.ts';
 import { CHANCE, CHEST, DOOM, DOOM_ID, DOOM_ODDS, cardOf, deckCards } from './cards.ts';
-import { BUILDER_DISCOUNT, DICE, GOLDEN_BONUS, INSURANCE_RENT, MERCHANT_DISCOUNT, THIEF_AMOUNT, TYCOON_RENT, round5, type DiceInfo } from './dice.ts';
+import { BLOCKADE_ROUNDS, BUILDER_DISCOUNT, DICE, GOLDEN_BONUS, HIDDEN_COOLDOWN, INSURANCE_RENT, MERCHANT_DISCOUNT, THIEF_AMOUNT, TRAP_AMOUNT, TRAP_FORBIDDEN, TYCOON_RENT, round5, type DiceInfo } from './dice.ts';
 import type {
   Action,
   ApplyResult,
@@ -120,13 +120,29 @@ export function createGame(playerIds: number[], rng: Rng, dice: Record<number, D
     round: 1,
     event: null,
     doomDrawn: false,
+    blockade: null,
+    trap: null,
     winner: null,
   };
 }
 
-/** state ที่ส่งให้ client ได้ (ซ่อนลำดับไพ่ในสำรับ) */
-export function publicState(s: GameState): GameState {
-  return { ...s, chance: [], chest: [] };
+/**
+ * state ที่ส่งให้ client ของ viewer ได้ (null = ไม่ใช่ผู้เล่นคนไหน): ซ่อนลำดับไพ่ในสำรับ, กับดักของคนอื่น
+ * และคูลดาวน์ของผู้ถือลูกเต๋ากับดัก (ไม่งั้นคนอื่นรู้ว่าเพิ่งวาง). ไม่แก้ s
+ */
+export function publicState(s: GameState, viewer: number | null = null): GameState {
+  return {
+    ...s,
+    chance: [],
+    chest: [],
+    trap: s.trap && s.trap.owner === viewer ? s.trap : null,
+    players: s.players.map((p) => (p.dice === 'trap' && p.id !== viewer ? { ...p, cooldown: HIDDEN_COOLDOWN } : p)),
+  };
+}
+
+/** events ที่ viewer ควรเห็น: การวางกับดักเห็นเฉพาะเจ้าของ (ตอนมีคนโดนเห็นทุกคน) */
+export function eventsFor(viewer: number | null, events: GameEvent[]): GameEvent[] {
+  return events.filter((e) => !(e.t === 'skill' && e.dice === 'trap' && e.player !== viewer));
 }
 
 /** ใครที่ action ถัดไปมาจากเขาได้ (สำหรับ UI / บอท / timer) */
@@ -144,8 +160,9 @@ export function ownsGroup(s: GameState, owner: number, squareIdx: number): boole
   return g !== undefined && groupSquares(g).every((i) => prop(s, i).owner === owner);
 }
 
-/** ค่าเช่าของช่อง i ตอนนี้ (รวมผลอีเวนต์ boom / drought) */
+/** ค่าเช่าของช่อง i ตอนนี้ (รวมผลอีเวนต์ boom / drought และช่องที่ถูกปิดด่าน) */
 export function rentFor(s: GameState, i: number, dice: number, opts: { rentMult?: number; utilityTen?: boolean } = {}): number {
+  if (s.blockade?.square === i) return 0;
   let rent = baseRent(s, i, dice, opts);
   const e = s.event;
   if (rent > 0 && e) {
@@ -457,6 +474,8 @@ function nextTurn(s: GameState, ev: GameEvent[]): void {
     }
     s.current = cand.id;
     if (cand.cooldown > 0) cand.cooldown--; // ตาของเจ้าของมาถึง: คูลดาวน์ลด 1
+    // ปิดด่านนับเป็นรอบ: ต้นตาของคนใช้ลด 1, ครบแล้วเปิด
+    if (s.blockade?.owner === cand.id && --s.blockade.left <= 0) s.blockade = null;
     break;
   }
   s.phase = { t: 'roll' };
@@ -485,6 +504,13 @@ function sendToJail(s: GameState, ev: GameEvent[], p: PlayerState): void {
   p.jailTurns = 0;
   ev.push({ t: 'move', player: p.id, from, to: JAIL_POS });
   ev.push({ t: 'jail', player: p.id });
+}
+
+/** ทอย/สลับตำแหน่งมาลงช่องคุกเอง = ติดคุกจริง (ไม่มีแวะเยี่ยม) ; ไม่มี event move เพิ่ม เพราะยืนอยู่บนช่องแล้ว */
+function landInJail(ev: GameEvent[], p: PlayerState): void {
+  p.inJail = true;
+  p.jailTurns = 0;
+  ev.push({ t: 'jail', player: p.id, landed: true });
 }
 
 function leaveJail(s: GameState, ev: GameEvent[], p: PlayerState, how: 'doubles' | 'fine' | 'card'): void {
@@ -576,9 +602,13 @@ export function railTargets(s: GameState, id: number, from: number): number[] {
 function land(s: GameState, ev: GameEvent[], rng: Rng, opts: { rentMult?: number; utilityTen?: boolean; noRail?: boolean }): boolean {
   const p = cur(s);
   const sq = square(p.pos);
+  springTrap(s, ev, p);
   switch (sq.kind) {
     case 'gotojail':
       sendToJail(s, ev, p);
+      return true;
+    case 'jail':
+      if (!p.inJail) landInJail(ev, p);
       return true;
     case 'chance':
       return drawCard(s, ev, rng, 'chance');
@@ -617,6 +647,18 @@ function land(s: GameState, ev: GameEvent[], rng: Rng, opts: { rentMult?: number
     default:
       return true;
   }
+}
+
+/** p ลงช่องที่มีกับดักของคนอื่น: จ่ายเท่าที่มี (สูงสุด TRAP_AMOUNT, ไม่เข้า debt) ให้เจ้าของ แล้วกับดักหาย */
+function springTrap(s: GameState, ev: GameEvent[], p: PlayerState): void {
+  const tr = s.trap;
+  if (!tr || tr.square !== p.pos || tr.owner === p.id) return;
+  const amount = Math.min(p.cash, TRAP_AMOUNT);
+  s.trap = null;
+  p.cash -= amount;
+  P(s, tr.owner).cash += amount;
+  ev.push({ t: 'trap', player: p.id, owner: tr.owner, square: tr.square, amount });
+  if (amount > 0) ev.push({ t: 'pay', from: p.id, to: tr.owner, amount, reason: 'skill' });
 }
 
 /** จ่ายเงิน. true = จ่ายแล้ว, false = เงินไม่พอ (เข้า phase debt) */
@@ -783,11 +825,15 @@ export function jailFine(s: GameState, id: number): number {
   return P(s, id).dice === 'key' ? 0 : JAIL_FINE;
 }
 
-/** ผู้เล่นที่เป็นเป้าหมายของลูกเต๋าที่กดใช้ได้ (arg ไม่ใช่ player = ว่าง) */
+/** เป้าหมายของลูกเต๋าที่กดใช้ได้: arg player = id ผู้เล่น, arg square = id ช่อง, อื่น ๆ = ว่าง */
 export function skillTargets(s: GameState, id: number): number[] {
   const p = P(s, id);
   const others = alive(s).filter((o) => o.id !== id);
   switch (p.dice) {
+    case 'blockade':
+      return s.props.flatMap((pr, i) => (pr.owner !== null && pr.owner !== id && !pr.mortgaged && !P(s, pr.owner).bankrupt ? [i] : []));
+    case 'trap':
+      return Array.from({ length: BOARD_SIZE }, (_, i) => i).filter((i) => !TRAP_FORBIDDEN.includes(i));
     case 'thief':
       return others.filter((o) => o.cash > 0).map((o) => o.id);
     case 'frost':
@@ -808,8 +854,9 @@ export function skillBlocker(s: GameState, id: number): string | null {
   if (s.phase.t === 'over' || s.trade) return 'Not allowed now';
   if (s.current !== id) return 'Not your turn';
   if (p.cooldown > 0) return 'Ability is recharging';
+  if (p.dice === 'trap' && s.trap?.owner === id) return 'Your trap is still set';
   if (!d.phases.includes(s.phase.t)) return `Not allowed now (${s.phase.t})`;
-  if (d.arg === 'player' && skillTargets(s, id).length === 0) return 'No valid target';
+  if ((d.arg === 'player' || d.arg === 'square') && skillTargets(s, id).length === 0) return 'No valid target';
   return null;
 }
 
@@ -818,7 +865,7 @@ function useSkill(s: GameState, ev: GameEvent[], rng: Rng, p: PlayerState, targe
   if (why) fail(why);
   const dice = p.dice as DiceId;
   const info = DICE[dice];
-  if (info.arg === 'player' && (target === undefined || !skillTargets(s, p.id).includes(target))) fail('Choose a valid target');
+  if ((info.arg === 'player' || info.arg === 'square') && (target === undefined || !skillTargets(s, p.id).includes(target))) fail('Choose a valid target');
   if (dice === 'loaded' && !(Number.isInteger(target) && (target as number) >= 1 && (target as number) <= 6)) fail('Choose a number from 1 to 6');
   p.cooldown = info.cooldown;
   switch (dice) {
@@ -859,6 +906,15 @@ function useSkill(s: GameState, ev: GameEvent[], rng: Rng, p: PlayerState, targe
       if (land(s, ev, rng, {})) afterLanding(s, ev);
       return;
     }
+    case 'blockade':
+      s.blockade = { square: target as number, owner: p.id, left: BLOCKADE_ROUNDS };
+      ev.push({ t: 'skill', player: p.id, dice, target: target as number });
+      return;
+    case 'trap':
+      // ลับ: event นี้ถูกกรองออกจากทุกคนยกเว้นเจ้าของ (eventsFor)
+      s.trap = { square: target as number, owner: p.id };
+      ev.push({ t: 'skill', player: p.id, dice, target: target as number });
+      return;
     default:
       return fail('Your dice has no active ability');
   }
@@ -925,6 +981,8 @@ function eliminate(s: GameState, ev: GameEvent[], id: number, creditor: number |
   p.jailCards = [];
   p.bankrupt = true;
   p.inJail = false;
+  if (s.blockade?.owner === id) s.blockade = null;
+  if (s.trap?.owner === id) s.trap = null;
   s.eliminated.push(id);
   ev.push({ t: 'bankrupt', player: id, to: owed && !owed.bankrupt ? owed.id : null });
 

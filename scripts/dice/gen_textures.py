@@ -1,4 +1,4 @@
-"""สร้าง texture ของลูกเต๋า 13 แบบ (atlas 3x2: ช่องที่ v = แต้ม v, คอลัมน์ (v-1)%3 แถว (v-1)//3)
+"""สร้าง texture ของลูกเต๋า 15 แบบ (atlas 3x2: ช่องที่ v = แต้ม v, คอลัมน์ (v-1)%3 แถว (v-1)//3)
 
 ใช้ Python ระบบ (numpy + Pillow + opencv). ผลลัพธ์ต่อ id: <id>_color.png (sRGB), _rough.png, _metal.png,
 _normal.png (OpenGL), _emit.png แล้ว scripts/dice/blender_dice.py เอาไปประกอบโมเดล + เรนเดอร์
@@ -167,6 +167,43 @@ def icon_swap():
     return finish(im)
 
 
+def icon_barrier():
+    """blockade: ไม้กั้นบนเสาสองต้น (คืน (ตัวไม้กั้น, แถบดำบนคาน) ให้ทาสีลายทางได้)"""
+    im, d = canvas()
+    W = F * SS
+    d.rounded_rectangle([*P(0.22, 0.30), *P(0.30, 0.80)], radius=0.015 * W, fill=255)  # เสาซ้าย
+    d.rounded_rectangle([*P(0.70, 0.30), *P(0.78, 0.80)], radius=0.015 * W, fill=255)  # เสาขวา
+    d.rounded_rectangle([*P(0.14, 0.38), *P(0.86, 0.54)], radius=0.02 * W, fill=255)  # คาน
+    d.rectangle([*P(0.17, 0.78), *P(0.35, 0.82)], fill=255)  # ฐาน
+    d.rectangle([*P(0.65, 0.78), *P(0.83, 0.82)], fill=255)
+    bar = finish(im)
+    im2, d2 = canvas()
+    for k in range(5):  # แถบเฉียงบนคาน
+        x0 = 0.16 + k * 0.15
+        d2.polygon([P(x0, 0.54), P(x0 + 0.07, 0.38), P(x0 + 0.13, 0.38), P(x0 + 0.06, 0.54)], fill=255)
+    im3, d3 = canvas()
+    d3.rounded_rectangle([*P(0.14, 0.38), *P(0.86, 0.54)], radius=0.02 * W, fill=255)
+    stripe = finish(im2) * finish(im3)
+    return bar, stripe
+
+
+def icon_trap():
+    """trap: กับดักเหล็กแบบขากรรไกรอ้า (ครึ่งวงบน/ล่าง + ฟัน + บานพับกลาง)"""
+    im, d = canvas()
+    W = F * SS
+    w = int(0.05 * W)
+    d.arc([*P(0.16, 0.20), *P(0.84, 0.62)], 180, 360, fill=255, width=w)  # ขากรรไกรบน
+    d.arc([*P(0.16, 0.38), *P(0.84, 0.80)], 0, 180, fill=255, width=w)  # ขากรรไกรล่าง
+    for k in range(1, 6):
+        x = 0.16 + 0.68 * k / 6
+        d.polygon([P(x - 0.035, 0.27 + 0.0 * k), P(x + 0.035, 0.27), P(x, 0.40)], fill=255)  # ฟันบนชี้ลง
+        d.polygon([P(x - 0.035, 0.73), P(x + 0.035, 0.73), P(x, 0.60)], fill=255)  # ฟันล่างชี้ขึ้น
+    d.rounded_rectangle([*P(0.10, 0.47), *P(0.90, 0.53)], radius=0.02 * W, fill=255)  # แกนบานพับ
+    d.ellipse([*P(0.43, 0.44), *P(0.57, 0.56)], fill=255)  # แป้นเหยียบ
+    d.ellipse([*P(0.47, 0.48), *P(0.53, 0.52)], fill=0)
+    return finish(im)
+
+
 def icon_umbrella():
     """insurance: ร่มกาง (หลังคาโค้ง 4 ลอน + ด้ามงอ)"""
     im, d = canvas()
@@ -244,7 +281,7 @@ ICON_CACHE: dict = {}
 
 def icon(name):
     if name not in ICON_CACHE:
-        ICON_CACHE[name] = {'umbrella': icon_umbrella, 'eye': icon_eye, 'key': icon_key, 'hammer': icon_hammer, 'shield': icon_shield, 'mask': icon_mask, 'pouch': icon_pouch, 'swap': icon_swap}[name]()
+        ICON_CACHE[name] = {'umbrella': icon_umbrella, 'eye': icon_eye, 'key': icon_key, 'hammer': icon_hammer, 'shield': icon_shield, 'mask': icon_mask, 'pouch': icon_pouch, 'swap': icon_swap, 'barrier': icon_barrier, 'trap': icon_trap}[name]()
     return ICON_CACHE[name]
 
 
@@ -403,6 +440,36 @@ def face(die: str, v: int):
         pipc = hexc('#0b4f4a')
         if v == 1:
             icon_m, ink = icon('swap'), hexc('#b4f4ea')
+    elif die == 'blockade':
+        # ไม้ทาสีเหลืองถลอก ลายไม้จาง + แถบเฉียงดำ-เหลืองรอบขอบหน้า, แต้มดำ, หน้า 1 = ไม้กั้นลายทาง
+        grain = cv2.GaussianBlur(np.random.default_rng(s).random((F, F)).astype(np.float32), (0, 0), sigmaX=24, sigmaY=0.8)
+        n = fbm(5, 5, s)
+        wear = np.clip((fbm(9, 4, s + 4) - 0.7) * 5, 0, 1)
+        col = lerp(hexc('#e8b41c'), hexc('#ffd84a'), np.clip(n * 0.7 + grain * 0.6 - 0.15, 0, 1))
+        col = lerp(col, hexc('#8a5a2a'), wear * 0.7)  # สีถลอกเห็นเนื้อไม้
+        edge = np.maximum(np.abs(xx - 0.5), np.abs(yy - 0.5))
+        band = np.clip((edge - 0.415) * F / 2, 0, 1)
+        diag = (np.floor((xx + yy) * 14) % 2).astype(np.float32)
+        col = lerp(col, hexc('#161616'), band * diag)
+        rough[:] = 0.62 + wear * 0.2
+        height += (grain - 0.5) * 0.2 - wear * 0.1
+        pipc = hexc('#141414')
+        if v == 1:
+            bar, stripe = icon('barrier')
+            icon_m, ink = bar, hexc('#5a3a1a')
+            col = lerp(col, hexc('#1a1a1a'), stripe)
+    elif die == 'trap':
+        # เหล็กดำขึ้นสนิมเป็นหย่อม ๆ, แต้มเงินเหล็กขัด, หน้า 1 = กับดักขากรรไกรเหล็ก ขอบแดงเรือง
+        n = fbm(4, 5, s)
+        rust = np.clip((fbm(6, 5, s + 13) - 0.52) * 3.5, 0, 1)
+        col = lerp(hexc('#2c3018'), hexc('#4d5530'), n)
+        col = lerp(col, hexc('#8a4a1c'), rust * 0.8)
+        rough[:] = 0.55 + rust * 0.35
+        metal[:] = 0.6 * (1 - rust)
+        height += rust * 0.18
+        pipc = hexc('#d8d4c8')
+        if v == 1:
+            icon_m, ink = icon('trap'), hexc('#c9c6bc')
     else:
         raise ValueError(die)
 
@@ -415,6 +482,9 @@ def face(die: str, v: int):
             emit += icon_m[..., None] * hexc('#5a2f9a') * 0.35
         if die == 'swap':
             emit += icon_m[..., None] * hexc('#3fe0cc') * 0.25
+        if die == 'trap':
+            metal = lerp(metal, np.ones_like(metal), icon_m)
+            emit += icon_m[..., None] * hexc('#ff3a1e') * 0.18
         if die == 'oracle':
             metal = lerp(metal, np.ones_like(metal), icon_m)
             emit += icon_m[..., None] * hexc('#f5c860') * 0.25
@@ -432,7 +502,7 @@ def face(die: str, v: int):
     return {'color': col, 'rough': rough, 'metal': metal, 'height': height, 'emit': emit}
 
 
-DICE = ['golden', 'insurance', 'merchant', 'builder', 'key', 'tycoon', 'oracle', 'twin', 'loaded', 'shield', 'thief', 'frost', 'swap']
+DICE = ['golden', 'insurance', 'merchant', 'builder', 'key', 'tycoon', 'oracle', 'twin', 'loaded', 'shield', 'thief', 'frost', 'swap', 'blockade', 'trap']
 if len(sys.argv) > 3:
     DICE = sys.argv[3].split(',')  # สร้างเฉพาะบางแบบ
 

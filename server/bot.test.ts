@@ -300,6 +300,39 @@ describe('server bot', () => {
       assert.equal(chooseAction(w, 0).t, 'roll');
     });
 
+    it('blockade shuts the costliest rival square within reach', () => {
+      const s = base();
+      give(s, 0, 'blockade');
+      pl(s, 0).pos = 0;
+      s.props[6]!.owner = 1;
+      s.props[6]!.houses = 3; // ค่าเช่าสูง ห่าง 6 ช่อง
+      s.props[3]!.owner = 2; // ค่าเช่าต่ำ
+      s.props[39]!.owner = 2;
+      s.props[39]!.houses = 5; // แพงสุดแต่อยู่ไกลเกิน 12 ช่อง
+      assert.deepEqual(chooseAction(s, 0), { t: 'useSkill', by: 0, target: 6 });
+      s.props[6]!.houses = 0;
+      assert.equal(chooseAction(s, 0).t, 'roll', 'nothing costly within reach');
+      s.phase = { t: 'end' };
+      s.props[6]!.houses = 3;
+      assert.equal(chooseAction(s, 0).t, 'endTurn', 'only before rolling');
+    });
+
+    it('trap goes ahead of the next rival', () => {
+      const s = base();
+      give(s, 3, 'trap');
+      s.current = 3;
+      s.phase = { t: 'end' };
+      pl(s, 0).pos = 10; // คนถัดไปหลังที่นั่ง 3 = ที่นั่ง 0
+      assert.deepEqual(chooseAction(s, 3), { t: 'useSkill', by: 3, target: 17 });
+      pl(s, 0).pos = 23; // 30 = Go To Jail วางไม่ได้ → ช่องถัดไป
+      assert.deepEqual(chooseAction(s, 3), { t: 'useSkill', by: 3, target: 31 });
+      s.trap = { square: 5, owner: 3 };
+      assert.equal(chooseAction(s, 3).t, 'endTurn', 'one trap at a time');
+      s.trap = null;
+      s.phase = { t: 'roll' };
+      assert.equal(chooseAction(s, 3).t, 'roll', 'only at the end of the turn');
+    });
+
     it("passive dice change the bot's prices: merchant buys cheaper, key always pays the free jail fine", () => {
       const s = base();
       give(s, 0, 'merchant');

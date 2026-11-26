@@ -15,6 +15,8 @@ export const DICE_EMOJI: Record<DiceId, string> = {
   thief: '🗡️',
   frost: '❄️',
   swap: '🔄',
+  blockade: '🚧',
+  trap: '🪤',
 };
 
 /** รูปเรนเดอร์ของลูกเต๋าแต่ละแบบ (Cycles จาก art/dice/dice.blend + แสงเรือง) ใช้ในหน้าเลือกลูกเต๋าและแผงลูกเต๋า */

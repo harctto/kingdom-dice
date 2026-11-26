@@ -30,7 +30,7 @@ export const SQUARES: readonly Square[] = [
   plain('Chance', 'chance'),
   prop('Vermont Avenue', 'lightblue', 100, 50, [6, 30, 90, 270, 400, 550]),
   prop('Connecticut Avenue', 'lightblue', 120, 50, [8, 40, 100, 300, 450, 600]),
-  plain('Jail / Just Visiting', 'jail'),
+  plain('Jail', 'jail'),
   prop('St. Charles Place', 'pink', 140, 100, [10, 50, 150, 450, 625, 750]),
   util('Electric Company'),
   prop('States Avenue', 'pink', 140, 100, [10, 50, 150, 450, 625, 750]),

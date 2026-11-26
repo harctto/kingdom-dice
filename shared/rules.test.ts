@@ -9,6 +9,7 @@ import {
   START_CASH,
   applyAction,
   createGame,
+  eventsFor,
   netWorth,
   publicState,
   rentFor,
@@ -28,7 +29,7 @@ import {
   buyPrice,
   jailFine,
 } from './rules.ts';
-import { DICE, DICE_IDS, GOLDEN_BONUS, INSURANCE_RENT, THIEF_AMOUNT } from './dice.ts';
+import { BLOCKADE_ROUNDS, DICE, DICE_IDS, GOLDEN_BONUS, HIDDEN_COOLDOWN, INSURANCE_RENT, THIEF_AMOUNT, TRAP_AMOUNT } from './dice.ts';
 import type { Action, DeckName, DiceId, GameEvent, GameState, Rng } from './types.ts';
 
 // ---------- helpers ----------
@@ -153,6 +154,31 @@ describe('createGame', () => {
     const p = publicState(setup());
     assert.deepEqual(p.chance, []);
     assert.deepEqual(p.chest, []);
+  });
+  it("publicState hides a rival's trap and its cooldown", () => {
+    const s = setup(3);
+    s.players[0]!.dice = 'trap';
+    s.players[0]!.cooldown = 4;
+    s.trap = { square: 7, owner: 0 };
+    const before = JSON.stringify(s);
+    const mine = publicState(s, 0);
+    assert.deepEqual(mine.trap, { square: 7, owner: 0 });
+    assert.equal(mine.players[0]!.cooldown, 4);
+    for (const viewer of [1, null]) {
+      const v = publicState(s, viewer);
+      assert.equal(v.trap, null);
+      assert.equal(v.players[0]!.cooldown, HIDDEN_COOLDOWN);
+      assert.equal(v.players[1]!.cooldown, 0, 'other dice keep their cooldown');
+    }
+    assert.equal(JSON.stringify(s), before, 'the real state is untouched');
+  });
+  it('eventsFor drops the trap placement for everyone but its owner', () => {
+    const placed: GameEvent = { t: 'skill', player: 0, dice: 'trap', target: 7 };
+    const sprung: GameEvent = { t: 'trap', player: 1, owner: 0, square: 7, amount: 150 };
+    const other: GameEvent = { t: 'skill', player: 2, dice: 'blockade', target: 3 };
+    assert.deepEqual(eventsFor(0, [placed, sprung, other]), [placed, sprung, other]);
+    assert.deepEqual(eventsFor(1, [placed, sprung, other]), [sprung, other]);
+    assert.deepEqual(eventsFor(null, [placed]), []);
   });
 });
 
@@ -484,6 +510,28 @@ describe('jail', () => {
     assert.equal(player(r, 0).pos, 14);
     const done = act(r, { t: 'buy', by: 0 }).state;
     assert.deepEqual(done.phase, { t: 'end' });
+  });
+  it('rolling onto the jail square puts you in jail (no just visiting)', () => {
+    const s = setup();
+    at(s, 0, 7);
+    const r = roll(s, 1, 2);
+    assert.equal(player(r.state, 0).pos, 10);
+    assert.equal(player(r.state, 0).inJail, true);
+    assert.equal(player(r.state, 0).jailTurns, 0);
+    assert.deepEqual(r.state.phase, { t: 'end' });
+    assert.deepEqual(r.events.at(-1), { t: 'jail', player: 0, landed: true });
+    assert.equal(r.events.filter((e) => e.t === 'move').length, 1);
+  });
+  it('rolling doubles onto the jail square jails you but keeps the one roll in jail', () => {
+    const s = setup();
+    at(s, 0, 6);
+    const r = roll(s, 2, 2).state;
+    assert.equal(player(r, 0).inJail, true);
+    assert.deepEqual(r.phase, { t: 'roll' });
+    const after = roll(r, 1, 2).state;
+    assert.equal(player(after, 0).pos, 10);
+    assert.equal(player(after, 0).inJail, true);
+    assert.deepEqual(after.phase, { t: 'end' });
   });
   it('a failed roll keeps you in jail and ends the turn', () => {
     const r = roll(jailed(), 1, 2).state;
@@ -1216,7 +1264,7 @@ describe('random play keeps the rules consistent', () => {
       const arg = DICE[p.dice!].arg;
       const targets = skillTargets(s, by);
       if (arg === 'value') return { t: 'useSkill', by, target: 1 + rng.int(6) };
-      return arg === 'player' ? { t: 'useSkill', by, target: targets[rng.int(targets.length)]! } : { t: 'useSkill', by };
+      return arg === 'player' || arg === 'square' ? { t: 'useSkill', by, target: targets[rng.int(targets.length)]! } : { t: 'useSkill', by };
     }
     switch (s.phase.t) {
       case 'roll':
@@ -1441,9 +1489,9 @@ describe('dice: passive abilities', () => {
     assert.equal(g.players.find((p) => p.id === 0)!.dice, 'golden');
     assert.equal(g.players.find((p) => p.id === 1)!.dice, 'swap');
   });
-  it('the 13 dice are all defined, 7 passive and 6 active', () => {
-    assert.equal(DICE_IDS.length, 13);
-    assert.equal(new Set(DICE_IDS).size, 13);
+  it('the 15 dice are all defined, 7 passive and 8 active', () => {
+    assert.equal(DICE_IDS.length, 15);
+    assert.equal(new Set(DICE_IDS).size, 15);
     assert.equal(DICE_IDS.filter((d) => DICE[d].kind === 'passive').length, 7);
     for (const d of DICE_IDS) if (DICE[d].kind === 'active') assert.ok(DICE[d].cooldown > 0 && DICE[d].phases.length > 0, d);
   });
@@ -1763,5 +1811,166 @@ describe('dice: active abilities', () => {
     assert.notEqual(skillBlocker(s, 3), null);
     s.phase = { t: 'over' };
     assert.notEqual(skillBlocker(s, 3), null);
+  });
+});
+
+/** จบตาไปเรื่อย ๆ จนถึงตาของ id */
+function untilTurnOf(s: GameState, id: number): GameState {
+  do {
+    s.phase = { t: 'end' };
+    s = act(s, { t: 'endTurn', by: s.current }).state;
+  } while (s.current !== id);
+  return s;
+}
+
+// ---------- dice: blockade ----------
+describe('blockade die', () => {
+  it('blockade targets only unmortgaged squares owned by live rivals', () => {
+    const s = setup(3);
+    give(s, 0, 'blockade');
+    own(s, 1, 1, 3);
+    own(s, 0, 6);
+    s.props[3]!.mortgaged = true;
+    assert.deepEqual(skillTargets(s, 0), [1]);
+    own(s, 2, 8);
+    player(s, 2).bankrupt = true;
+    assert.deepEqual(skillTargets(s, 0), [1], 'a bankrupt rival does not count');
+  });
+  it("blockade zeroes rent for two rounds: until the caster's second turn after using it", () => {
+    let s = setup(3);
+    give(s, 0, 'blockade');
+    own(s, 1, 1);
+    const before = rentFor(s, 1, 7);
+    assert.ok(before > 0);
+    const r = act(s, { t: 'useSkill', by: 0, target: 1 });
+    s = r.state;
+    assert.deepEqual(s.blockade, { square: 1, owner: 0, left: BLOCKADE_ROUNDS });
+    assert.equal(player(s, 0).cooldown, DICE.blockade.cooldown);
+    assert.deepEqual(r.events, [{ t: 'skill', player: 0, dice: 'blockade', target: 1 }]);
+    assert.equal(s.phase.t, 'roll', 'the caster still rolls');
+    assert.equal(rentFor(s, 1, 7), 0);
+    s = untilTurnOf(s, 2);
+    at(s, 2, 39);
+    const landed = rollRaw(s, 1, 1).state; // 39 + 2 → ช่อง 1
+    assert.equal(player(landed, 2).pos, 1);
+    assert.notEqual(landed.phase.t, 'rent');
+    assert.equal(player(landed, 1).cash, 1500);
+    s = untilTurnOf(landed, 0);
+    assert.deepEqual(s.blockade, { square: 1, owner: 0, left: 1 }, 'still shut after one round');
+    assert.equal(rentFor(s, 1, 7), 0);
+    s = untilTurnOf(s, 0);
+    assert.equal(s.blockade, null);
+    assert.equal(rentFor(s, 1, 7), before);
+  });
+  it('blockade is rejected in the rent phase and on own or empty squares', () => {
+    const s = setup(3);
+    give(s, 0, 'blockade');
+    own(s, 1, 3);
+    own(s, 0, 6);
+    reject(s, { t: 'useSkill', by: 0, target: 6 }, /valid target/);
+    reject(s, { t: 'useSkill', by: 0, target: 8 }, /valid target/);
+    reject(s, { t: 'useSkill', by: 0 }, /valid target/);
+    const rent = rollRaw(s, 1, 2).state;
+    assert.equal(rent.phase.t, 'rent');
+    reject(rent, { t: 'useSkill', by: 0, target: 3 }, /Not allowed now/);
+  });
+  it('blockade needs a rival square to target', () => {
+    const s = setup(3);
+    give(s, 0, 'blockade');
+    assert.equal(skillBlocker(s, 0), 'No valid target');
+  });
+  it('blockade ends when its owner goes out', () => {
+    const s = setup(3);
+    give(s, 0, 'blockade');
+    own(s, 1, 1);
+    const b = act(s, { t: 'useSkill', by: 0, target: 1 }).state;
+    const r = act(b, { t: 'forfeit', by: 0 }).state;
+    assert.equal(r.blockade, null);
+    assert.ok(rentFor(r, 1, 7) > 0);
+  });
+});
+
+// ---------- dice: trap ----------
+describe('trap die', () => {
+  /** p0 ถือกับดักและวางที่ช่อง sq แล้ว ส่งตาไปให้ p1 */
+  function trapped(sq: number): GameState {
+    const s = setup(3);
+    give(s, 0, 'trap');
+    const placed = act(s, { t: 'useSkill', by: 0, target: sq });
+    assert.deepEqual(placed.state.trap, { square: sq, owner: 0 });
+    assert.deepEqual(placed.events, [{ t: 'skill', player: 0, dice: 'trap', target: sq }]);
+    assert.equal(player(placed.state, 0).cooldown, DICE.trap.cooldown);
+    return untilTurnOf(placed.state, 1);
+  }
+  it('trap can be set anywhere except Go, Jail and Go To Jail', () => {
+    const s = setup(3);
+    give(s, 0, 'trap');
+    const targets = skillTargets(s, 0);
+    assert.equal(targets.length, 37);
+    for (const bad of [0, 10, 30]) {
+      assert.ok(!targets.includes(bad));
+      reject(s, { t: 'useSkill', by: 0, target: bad }, /valid target/);
+    }
+  });
+  it('only one trap at a time even after the cooldown', () => {
+    const s = trapped(7);
+    player(s, 0).cooldown = 0;
+    s.current = 0;
+    s.phase = { t: 'roll' };
+    assert.equal(skillBlocker(s, 0), 'Your trap is still set');
+    reject(s, { t: 'useSkill', by: 0, target: 8 }, /trap is still set/);
+  });
+  it('a rival landing on the trap pays 150 to the owner and the trap is gone', () => {
+    const s = trapped(7); // Chance: ไม่ต้องซื้อ/จ่ายค่าเช่า
+    at(s, 1, 4);
+    top(s, 'chance', cardId('chance', 'collect'));
+    const r = rollRaw(s, 1, 2);
+    assert.equal(r.state.trap, null);
+    assert.equal(player(r.state, 1).cash, 1500 - TRAP_AMOUNT + (cardOf('chance', cardId('chance', 'collect')).effect as { amount: number }).amount);
+    assert.equal(player(r.state, 0).cash, 1500 + TRAP_AMOUNT);
+    const k = r.events.findIndex((e) => e.t === 'trap');
+    assert.deepEqual(r.events[k], { t: 'trap', player: 1, owner: 0, square: 7, amount: TRAP_AMOUNT });
+    assert.deepEqual(r.events[k + 1], { t: 'pay', from: 1, to: 0, amount: TRAP_AMOUNT, reason: 'skill' });
+  });
+  it('passing over the trap does not trigger it', () => {
+    const s = trapped(7);
+    at(s, 1, 4);
+    own(s, 1, 9);
+    const r = rollRaw(s, 2, 3); // 4 → 9 ผ่านช่อง 7
+    assert.deepEqual(r.state.trap, { square: 7, owner: 0 });
+    assert.equal(player(r.state, 1).cash, 1500);
+  });
+  it('the owner landing on the trap does not trigger it', () => {
+    let s = setup(3);
+    give(s, 0, 'trap');
+    own(s, 0, 6);
+    s = act(s, { t: 'useSkill', by: 0, target: 6 }).state;
+    const r = rollRaw(s, 2, 4);
+    assert.equal(player(r.state, 0).pos, 6);
+    assert.deepEqual(r.state.trap, { square: 6, owner: 0 });
+    assert.ok(!r.events.some((e) => e.t === 'trap'));
+  });
+  it('trap takes only the cash the victim has', () => {
+    const s = trapped(7);
+    at(s, 1, 4);
+    cash(s, 1, 40);
+    top(s, 'chance', cardId('chance', 'collect'));
+    const r = rollRaw(s, 1, 2);
+    assert.notEqual(r.state.phase.t, 'debt');
+    assert.equal(player(r.state, 0).cash, 1540);
+    assert.ok(r.events.some((e) => e.t === 'trap' && e.amount === 40));
+  });
+  it('trap then buy on an empty square', () => {
+    const s = trapped(6);
+    at(s, 1, 4);
+    const r = rollRaw(s, 1, 1);
+    assert.deepEqual(r.state.phase, { t: 'buy', square: 6 });
+    assert.equal(player(r.state, 1).cash, 1500 - TRAP_AMOUNT);
+    assert.equal(r.state.trap, null);
+  });
+  it('trap is removed when its owner goes bankrupt', () => {
+    const s = trapped(7);
+    const r = act(s, { t: 'forfeit', by: 0 }).state;
+    assert.equal(r.trap, null);
   });
 });

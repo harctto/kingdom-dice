@@ -1,7 +1,7 @@
-"""ประกอบลูกเต๋า 13 แบบใน Blender จาก texture ของ gen_textures.py แล้วเรนเดอร์รูป + export GLB
+"""ประกอบลูกเต๋า 15 แบบใน Blender จาก texture ของ gen_textures.py แล้วเรนเดอร์รูป + export GLB
 
 ใช้ผ่าน Blender MCP (exec ไฟล์นี้แล้วเรียกฟังก์ชัน) หรือ CLI:
-    blender -b -P scripts/dice/blender_dice.py -- <tex_dir> <render_dir> <glb_dir>
+    blender -b -P scripts/dice/blender_dice.py -- <tex_dir> <render_dir> <glb_dir> [id,id,...]
 
 ทิศหน้าของลูกเต๋า (ต้องตรงกับ rollDice ใน client/src/game/scene.ts หลังแปลงแกน glTF: Blender +Z → three +Y, -Y → +Z):
     +Z = 1, -Y = 2, +X = 3, -X = 4, +Y = 5, -Z = 6
@@ -14,7 +14,7 @@ import sys
 import bpy
 from mathutils import Vector
 
-DICE = ['golden', 'insurance', 'merchant', 'builder', 'key', 'tycoon', 'oracle', 'twin', 'loaded', 'shield', 'thief', 'frost', 'swap']
+DICE = ['golden', 'insurance', 'merchant', 'builder', 'key', 'tycoon', 'oracle', 'twin', 'loaded', 'shield', 'thief', 'frost', 'swap', 'blockade', 'trap']
 
 # วัสดุเพิ่มเติมต่อแบบ: emission = ความแรงแสงจาก _emit, coat = เคลือบเงา, trans = ความใส
 MAT = {
@@ -31,6 +31,8 @@ MAT = {
     'thief': {'emission': 1.6, 'coat': 0.5},
     'frost': {'emission': 1.2, 'coat': 0.8, 'trans': 0.45},
     'swap': {'emission': 1.4, 'coat': 0.7},
+    'blockade': {'emission': 0.0, 'coat': 0.15},
+    'trap': {'emission': 1.2, 'coat': 0.05},
 }
 
 # axis, sign → (แต้ม, ฟังก์ชันพิกัดบนหน้า u ขวา v ขึ้น เมื่อมองจากด้านนอก)
@@ -190,11 +192,11 @@ def build_material(die, tex_dir):
     return m
 
 
-def build_all(tex_dir):
+def build_all(tex_dir, only=None):
     reset_scene()
     setup_render()
     rig = make_rig()
-    for i, die in enumerate(DICE):
+    for i, die in enumerate(only or DICE):
         ob = build_mesh(f'Die_{die}')
         ob.data.materials.append(build_material(die, tex_dir))
         ob.location = ((i % 5) * SPACING, -(i // 5) * SPACING, 0)
@@ -257,7 +259,9 @@ def export_all(out_dir, face_px=320, only=None):
 
 
 if __name__ == '__main__' and '--' in sys.argv:
-    tex_dir, render_dir, glb_dir = sys.argv[sys.argv.index('--') + 1:][:3]
-    build_all(tex_dir)
-    render_all(render_dir)
-    export_all(glb_dir)
+    args = sys.argv[sys.argv.index('--') + 1:]
+    tex_dir, render_dir, glb_dir = args[:3]
+    only = args[3].split(',') if len(args) > 3 else None  # สร้างเฉพาะบางแบบ
+    build_all(tex_dir, only)
+    render_all(render_dir, only)
+    export_all(glb_dir, only=only)

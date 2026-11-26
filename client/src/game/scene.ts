@@ -12,6 +12,7 @@ import { animationClips, characterModel, fit, hexModel, shadowed } from './asset
 import { camFollow } from './camSetting.ts';
 import { buildDie, loadDie } from './diceModels.ts';
 import { buildStation } from './stations.ts';
+import { blockadeBadge, buildBarrier, buildTrapModel, disposeTree, pickMat } from './squareMarks.ts';
 import { HALF, SC, SIDE_D, TILE_H, seatStyle, tilePlace } from './layout.ts';
 import { buildDecor, grassMaterial } from './decor.ts';
 import { paintTile, resetTileSizes } from './tileTexture.ts';
@@ -152,6 +153,10 @@ export class GameScene {
   private meId = -1;
   private turnMark: THREE.Group | null = null;
   private activity: { sq: number; mesh: THREE.Mesh; mat: THREE.ShaderMaterial } | null = null;
+  /** เครื่องหมายบนช่อง: ปิดด่าน (ทุกคนเห็น), กับดักของเรา, ไฮไลต์ช่องที่แตะเลือกได้ */
+  private blockMark: { sq: number; obj: THREE.Group } | null = null;
+  private trapMark: { sq: number; obj: THREE.Group } | null = null;
+  private pickMarks: { key: string; objs: THREE.Mesh[] } = { key: '', objs: [] };
   private monos = new Map<number, { frame: THREE.Mesh; badge: THREE.Sprite }>();
   private monoOwners = new Map<Group, number>();
   private focused: number | null = null;
@@ -1234,6 +1239,69 @@ export class GameScene {
     this.activity = { sq, mesh, mat };
   }
 
+  /** วาดเครื่องหมายช่องตาม state ที่ client นี้เห็น (trap = กับดักของเราเท่านั้น: server ไม่ส่งของคนอื่นมา) */
+  setMarks(m: { blockade: number | null; trap: number | null; pickable: number[] }): void {
+    const swap = (cur: { sq: number; obj: THREE.Group } | null, sq: number | null, make: () => THREE.Group) => {
+      if (cur && cur.sq === sq) return cur;
+      if (cur) {
+        cur.obj.parent?.remove(cur.obj);
+        disposeTree(cur.obj);
+      }
+      if (sq === null) return null;
+      const obj = make();
+      obj.position.y = TILE_H;
+      this.tileGroups[sq]!.add(obj);
+      return { sq, obj };
+    };
+    this.blockMark = swap(this.blockMark, m.blockade, () => {
+      const g = buildBarrier(tilePlace(m.blockade!));
+      // ป้ายวงกลมลอยเหนือช่องแบบป้าย ×2 (ตำแหน่งสัมพัทธ์กับกลุ่มที่ยกขึ้น TILE_H แล้ว)
+      const badge = blockadeBadge();
+      badge.scale.setScalar(1.05 * SC);
+      badge.position.y = 1.7 * SC;
+      g.add(badge);
+      g.userData.badge = badge;
+      return g;
+    });
+    this.trapMark = swap(this.trapMark, m.trap, () => buildTrapModel(tilePlace(m.trap!), true));
+    const key = m.pickable.join(',');
+    if (key === this.pickMarks.key) return;
+    for (const o of this.pickMarks.objs) {
+      o.parent?.remove(o);
+      o.geometry.dispose();
+    }
+    const mat = pickMat();
+    this.pickMarks = {
+      key,
+      objs: m.pickable.map((sq) => {
+        const p = tilePlace(sq);
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(p.w - 0.1, p.d - 0.1), mat);
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.y = TILE_H + 0.03;
+        mesh.renderOrder = 5;
+        this.tileGroups[sq]!.add(mesh);
+        return mesh;
+      }),
+    };
+  }
+
+  /** กับดักดีดใส่ตัวละคร victim ที่ช่อง square: กับดักโผล่ → ขากรรไกรงับ → ตัวละครสะดุ้ง → กับดักจางหาย */
+  async springTrap(square: number, victim: number): Promise<void> {
+    if (this.trapMark?.sq === square) this.setMarks({ blockade: this.blockMark?.sq ?? null, trap: null, pickable: [] });
+    const trap = buildTrapModel(tilePlace(square), false);
+    trap.position.y = TILE_H;
+    this.tileGroups[square]!.add(trap);
+    const jaws = trap.userData.jaws as THREE.Object3D[];
+    trap.scale.setScalar(0.01);
+    await this.tween(180, (k) => trap.scale.setScalar(0.01 + k));
+    void this.react(victim, 'Hit_A', 1100);
+    await this.tween(140, (k) => jaws.forEach((j, i) => (j.rotation.x = (i ? -1 : 1) * (1 - k) * 1.2)));
+    await this.wait(650);
+    await this.tween(300, (k) => trap.scale.setScalar(1 - k * 0.99));
+    trap.parent?.remove(trap);
+    disposeTree(trap);
+  }
+
   /** ซูมกล้องเข้าหาช่องที่กำลังประมูล/เสนอซื้อ (null = ซูมออกกลับท่าเดิม). เรียกซ้ำด้วยช่องเดิมไม่ทำอะไร */
   async focusSquare(sq: number | null): Promise<void> {
     if (sq === this.focused) return;
@@ -1337,11 +1405,14 @@ export class GameScene {
     if (this.monos.size) {
       const tt = now / 1000;
       const pulse = 0.55 + 0.45 * Math.sin(tt * 3);
-      for (const m of this.monos.values()) {
+      for (const [i, m] of this.monos) {
         (m.frame.material as THREE.MeshBasicMaterial).opacity = 0.6 + 0.4 * pulse;
         m.badge.position.y = TILE_H + (1.7 + 0.14 * Math.sin(tt * 3)) * SC;
+        m.badge.visible = this.blockMark?.sq !== i; // ช่องถูกปิดด่าน = ไม่ได้ค่าเช่า ×2 แสดงป้ายปิดด่านแทน
       }
     }
+    const bb = this.blockMark?.obj.userData.badge as THREE.Sprite | undefined;
+    if (bb) bb.position.y = (1.7 + 0.14 * Math.sin((now / 1000) * 3 + 1)) * SC;
     for (const c of this.clouds) {
       c.position.x += (c.userData.drift as number) * dt;
       if (c.position.x > 110) c.position.x = -110;

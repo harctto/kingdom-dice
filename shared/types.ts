@@ -29,8 +29,14 @@ export interface Square {
 
 export type DeckName = 'chance' | 'chest';
 
-/** ลูกเต๋า 13 แบบที่ผู้เล่นเลือกก่อนเริ่มเกม (ความสามารถอยู่ใน dice.ts): ติดตัว = golden/insurance/merchant/builder/key/tycoon/oracle, กดใช้ = twin/loaded/shield/thief/frost/swap */
-export type DiceId = 'golden' | 'insurance' | 'merchant' | 'builder' | 'key' | 'tycoon' | 'oracle' | 'twin' | 'loaded' | 'shield' | 'thief' | 'frost' | 'swap';
+/** ลูกเต๋า 15 แบบที่ผู้เล่นเลือกก่อนเริ่มเกม (ความสามารถอยู่ใน dice.ts): ติดตัว = golden/insurance/merchant/builder/key/tycoon/oracle, กดใช้ = twin/loaded/shield/thief/frost/swap/blockade/trap */
+export type DiceId = 'golden' | 'insurance' | 'merchant' | 'builder' | 'key' | 'tycoon' | 'oracle' | 'twin' | 'loaded' | 'shield' | 'thief' | 'frost' | 'swap' | 'blockade' | 'trap';
+
+/** ช่องที่ลูกเต๋าวางผลไว้ (blockade = ปิดด่าน, trap = กับดัก) ของเจ้าของ owner */
+export interface SquareMark {
+  square: number;
+  owner: number;
+}
 
 /** อีเวนต์ประจำรอบ (ทุก ๆ EVENT_EVERY รอบ): festival = เงินเดือน Go ×2, boom = ค่าเช่า +50%, drought = ชุดสีที่สุ่มได้ไม่เก็บค่าเช่า, bandits = โจรปล้นคนที่มีเงินสดมากสุด */
 export type EventId = 'festival' | 'boom' | 'drought' | 'bandits';
@@ -128,6 +134,10 @@ export interface GameState {
   event: RoundEvent | null;
   /** การ์ดล้มละลายออกไปแล้ว (ออกได้ครั้งเดียวต่อเกม ทั้งสองกอง) */
   doomDrawn: boolean;
+  /** ช่องที่ถูกปิดด่าน (เก็บค่าเช่าไม่ได้): left = จำนวนตาของ owner ที่ต้องเริ่มอีกก่อนเปิด (ลดในต้นตา owner) */
+  blockade: (SquareMark & { left: number }) | null;
+  /** กับดักลับ: ห้ามส่งให้ใครนอกจาก owner (ใช้ publicState(s, viewer)) */
+  trap: SquareMark | null;
   winner: number | null;
 }
 
@@ -158,7 +168,7 @@ export type Action =
   | { t: 'skipRail'; by: number } // phase rail: ไม่ไป
   | { t: 'rollFate'; by: number } // phase fate: ทอยเต๋าตัดสินการ์ดล้มละลาย
   | { t: 'pickCard'; by: number; index: number } // phase oracle: เลือกไพ่ใบที่ index (0/1) ของ phase.cards
-  /** กดใช้ความสามารถของลูกเต๋า: thief/frost/swap ต้องระบุ target = id ผู้เล่น, loaded ต้องระบุ target = แต้ม 1-6 */
+  /** กดใช้ความสามารถของลูกเต๋า: thief/frost/swap ต้องระบุ target = id ผู้เล่น, loaded = แต้ม 1-6, blockade/trap = ช่อง 0-39 */
   | { t: 'useSkill'; by: number; target?: number };
 
 export type PayReason = 'rent' | 'tax' | 'card' | 'fine' | 'debt' | 'fee' | 'event' | 'skill';
@@ -170,7 +180,7 @@ export type GameEvent =
   | { t: 'buy'; player: number; square: number; price: number }
   | { t: 'pay'; from: number; to: number | null; amount: number; reason: PayReason }
   | { t: 'card'; player: number; deck: DeckName; id: number; text: string }
-  | { t: 'jail'; player: number }
+  | { t: 'jail'; player: number; landed?: boolean } // landed = ทอย/สลับมาลงช่องคุกเอง (ไม่มี move ไปคุกนำหน้า)
   | { t: 'jailOut'; player: number; how: 'doubles' | 'fine' | 'card' }
   | { t: 'build'; player: number; square: number; level: number }
   | { t: 'sellHouse'; player: number; square: number; level: number; amount: number }
@@ -189,8 +199,10 @@ export type GameEvent =
   | { t: 'round'; n: number }
   | { t: 'roundEvent'; id: EventId; until: number; group?: Group }
   | { t: 'roundEventEnd'; id: EventId }
-  /** กดใช้ความสามารถ (target = id ผู้เล่นเป้าหมาย หรือแต้มที่เลือกถ้าเป็น loaded) */
+  /** กดใช้ความสามารถ (target = id ผู้เล่นเป้าหมาย, แต้มที่เลือกถ้าเป็น loaded, ช่องถ้าเป็น blockade/trap). trap = ลับ: ส่งเฉพาะเจ้าของ (eventsFor) */
   | { t: 'skill'; player: number; dice: DiceId; target?: number }
+  /** player ลงช่องที่มีกับดักของ owner: จ่าย amount (มี pay ตามมาถ้า amount > 0) */
+  | { t: 'trap'; player: number; owner: number; square: number; amount: number }
   /** ลูกเต๋าติดตัวทำงาน: insurance = ลดค่าเช่าที่ต้องจ่ายไป amount */
   | { t: 'perk'; player: number; dice: DiceId; amount: number }
   /** swap: a ย้ายไป posA, b ย้ายไป posB */

@@ -200,6 +200,44 @@ describe('Game in a room', () => {
     assert.ok(g.events.some((e) => e.t === 'roll'));
   });
 
+  /** ผู้เล่นที่ถึงตาถือลูกเต๋ากับดักแล้ววางที่ช่อง 7 */
+  function trapSet() {
+    const f = started();
+    const owner = f.room.game!.current;
+    f.room.game!.players.find((p) => p.id === owner)!.dice = 'trap';
+    assert.equal(f.room.act(f.seats.find((s) => s.id === owner)!, { t: 'useSkill', target: 7 }), null);
+    return { ...f, owner };
+  }
+
+  it('each seat gets its own game view', () => {
+    const { conns, seats, owner } = trapSet();
+    seats.forEach((s, i) => {
+      const g = conns[i]!.lastGame()!;
+      const placed = g.events.some((e) => e.t === 'skill' && e.dice === 'trap');
+      const cd = g.state.players.find((p) => p.id === owner)!.cooldown;
+      if (s.id === owner) {
+        assert.deepEqual(g.state.trap, { square: 7, owner });
+        assert.ok(placed);
+        assert.ok(cd > 0);
+      } else {
+        assert.equal(g.state.trap, null, `seat ${s.id} must not see the trap`);
+        assert.equal(placed, false);
+        assert.equal(cd, -1);
+      }
+    });
+  });
+
+  it('resume hides a rival trap', () => {
+    const { room, seats, owner } = trapSet();
+    const other = seats.find((s) => s.id !== owner)!;
+    const again = fakeConn();
+    seatOf(room.resume(again.conn, other.token));
+    assert.equal(again.lastGame()!.state.trap, null);
+    const mine = fakeConn();
+    seatOf(room.resume(mine.conn, seats.find((s) => s.id === owner)!.token));
+    assert.deepEqual(mine.lastGame()!.state.trap, { square: 7, owner });
+  });
+
   it('refuses actions when no game is running', () => {
     const room = new Room('ABCD', opts, false);
     const a = seatOf(room.join(fakeConn().conn, 'A', 0));
@@ -463,6 +501,8 @@ describe('parseClientMsg', () => {
     assert.deepEqual(parseClientMsg('{"t":"act","a":{"t":"useSkill","target":2,"by":9}}'), { t: 'act', a: { t: 'useSkill', target: 2 } });
     assert.equal(parseClientMsg('{"t":"act","a":{"t":"useSkill","target":"2"}}'), null);
     assert.equal(parseClientMsg('{"t":"act","a":{"t":"useSkill","target":-1}}'), null);
+    assert.deepEqual(parseClientMsg('{"t":"act","a":{"t":"useSkill","target":39}}'), { t: 'act', a: { t: 'useSkill', target: 39 } });
+    assert.equal(parseClientMsg('{"t":"act","a":{"t":"useSkill","target":40}}'), null);
     const trade = parseClientMsg(
       JSON.stringify({ t: 'act', a: { t: 'propose', to: 2, give: { cash: 10, props: [1, 3], jailCards: 0 }, get: { cash: 0, props: [], jailCards: 1 } } }),
     );

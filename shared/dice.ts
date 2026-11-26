@@ -1,10 +1,10 @@
-// ลูกเต๋า 13 แบบ: ผู้เล่นเลือกก่อนเริ่มเกม (เลือกซ้ำกันไม่ได้) แต่ละแบบมีความสามารถต่างกัน
+// ลูกเต๋า 15 แบบ: ผู้เล่นเลือกก่อนเริ่มเกม (เลือกซ้ำกันไม่ได้) แต่ละแบบมีความสามารถต่างกัน
 // ติดตัว (passive) = ทำงานเองตลอดเกม, กดใช้ (active) = ใช้ซ้ำได้พร้อมคูลดาวน์ (นับเป็นจำนวนตาของเจ้าของ)
 // ตัวเลขทั้งหมดปรับได้ที่นี่ที่เดียว
 
 import type { DiceId, Phase } from './types.ts';
 
-export const DICE_IDS: readonly DiceId[] = ['golden', 'insurance', 'merchant', 'builder', 'key', 'tycoon', 'oracle', 'twin', 'loaded', 'shield', 'thief', 'frost', 'swap'];
+export const DICE_IDS: readonly DiceId[] = ['golden', 'insurance', 'merchant', 'builder', 'key', 'tycoon', 'oracle', 'twin', 'loaded', 'shield', 'thief', 'frost', 'swap', 'blockade', 'trap'];
 
 export const GOLDEN_BONUS = 100; // golden: เงินเดือนผ่าน Go เพิ่ม
 export const INSURANCE_RENT = 0.75; // insurance: ค่าเช่าที่ต้องจ่าย (ลด 25%)
@@ -12,9 +12,14 @@ export const MERCHANT_DISCOUNT = 0.15; // merchant: ลดราคาซื้�
 export const BUILDER_DISCOUNT = 0.25; // builder: ลดค่าสร้างบ้าน
 export const TYCOON_RENT = 1.2; // tycoon: ค่าเช่าที่เก็บได้
 export const THIEF_AMOUNT = 100; // thief: ขโมยเงินสดสูงสุด
+export const BLOCKADE_ROUNDS = 2; // blockade: ปิดถึงต้นตาที่ 2 ถัดไปของคนใช้ (ต้องน้อยกว่าคูลดาวน์)
+export const TRAP_AMOUNT = 150; // trap: คนที่ลงกับดักจ่ายให้เจ้าของ (เท่าที่มี)
+export const TRAP_FORBIDDEN: readonly number[] = [0, 10, 30]; // trap: วางที่ Go / คุก / Go To Jail ไม่ได้
+/** คูลดาวน์ที่ส่งให้คนอื่นแทนค่าจริงของผู้ถือ trap (คนอื่นต้องไม่รู้ว่าเพิ่งวางกับดัก) */
+export const HIDDEN_COOLDOWN = -1;
 
-/** ตัวเลือกที่ต้องส่งไปพร้อม action: none = ไม่ต้อง, player = id เป้าหมาย, value = แต้มเต๋า 1-6 */
-export type DiceArg = 'none' | 'player' | 'value';
+/** ตัวเลือกที่ต้องส่งไปพร้อม action: none = ไม่ต้อง, player = id เป้าหมาย, value = แต้มเต๋า 1-6, square = ช่อง 0-39 */
+export type DiceArg = 'none' | 'player' | 'value' | 'square';
 
 export interface DiceInfo {
   kind: 'passive' | 'active';
@@ -41,6 +46,8 @@ export const DICE: Record<DiceId, DiceInfo> = {
   thief: { kind: 'active', cooldown: 5, arg: 'player', phases: ['roll', 'end'] }, // ขโมยเงินสดคู่แข่ง
   frost: { kind: 'active', cooldown: 6, arg: 'player', phases: ['roll', 'end'] }, // คู่แข่งข้ามตาถัดไป
   swap: { kind: 'active', cooldown: 5, arg: 'player', phases: ['roll'] }, // สลับตำแหน่งกับคู่แข่งแทนการทอย
+  blockade: { kind: 'active', cooldown: 6, arg: 'square', phases: ['roll', 'end'] }, // ช่องของคู่แข่งเก็บค่าเช่าไม่ได้จนถึงตาถัดไปของเรา
+  trap: { kind: 'active', cooldown: 5, arg: 'square', phases: ['roll', 'end'] }, // วางกับดักลับ (ได้ทีละอัน) คู่แข่งที่ลงจ่ายให้เรา
 };
 
 /** ปัดเป็นผลคูณของ 5 (ราคาทั้งหมดในเกมเป็นผลคูณของ 5 อยู่แล้ว) */

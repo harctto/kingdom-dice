@@ -17,7 +17,7 @@ import {
 import type { GameActionMsg, PlayerInfo, RoomOpts, RoomState, ServerMsg } from '../shared/protocol.ts';
 import { DICE_IDS } from '../shared/dice.ts';
 import { EMOTE_COOLDOWN_MS, type EmoteId, botReaction } from '../shared/emotes.ts';
-import { applyAction, createGame, publicState, standings, whoActs } from '../shared/rules.ts';
+import { applyAction, createGame, eventsFor, publicState, standings, whoActs } from '../shared/rules.ts';
 import type { Action, DiceId, GameEvent, GameState, Rng } from '../shared/types.ts';
 import type { MatchInfo, MatchReport } from './platform/adapter.ts';
 import { type BotMemory, chooseAction, newBotMemory } from './bot.ts';
@@ -557,8 +557,12 @@ export class Room {
   private sendGameToAll(events: GameEvent[]): void {
     if (!this.game) return;
     const turnMs = this.turnLeft();
-    const msg: ServerMsg = { t: 'game', state: publicState(this.game), events, ...(turnMs === undefined ? {} : { turnMs }) };
-    for (const s of this.occupied()) s.conn?.send(msg);
+    // ส่งแยกต่อที่นั่ง: แต่ละคนเห็นเฉพาะข้อมูลลับของตัวเอง (กับดัก)
+    for (const s of this.occupied()) s.conn?.send(this.gameMsg(s.id, events, turnMs));
+  }
+
+  private gameMsg(viewer: number, events: GameEvent[], turnMs: number | undefined): ServerMsg {
+    return { t: 'game', state: publicState(this.game!, viewer), events: eventsFor(viewer, events), ...(turnMs === undefined ? {} : { turnMs }) };
   }
 
   /** หลังจบเกม: host (หรือใครก็ได้ในห้อง auto) พากลับ lobby */
@@ -687,10 +691,7 @@ export class Room {
   private welcome(seat: Seat): void {
     seat.conn?.send({ t: 'welcome', you: seat.id, token: seat.token, code: this.code });
     // กลับเข้าห้องกลางเกม: ส่ง state เต็มให้ทันที (events ว่าง = ไม่เล่นแอนิเมชันซ้ำ)
-    if (this.game) {
-      const turnMs = this.turnLeft();
-      seat.conn?.send({ t: 'game', state: publicState(this.game), events: [], ...(turnMs === undefined ? {} : { turnMs }) });
-    }
+    if (this.game) seat.conn?.send(this.gameMsg(seat.id, [], this.turnLeft()));
   }
 
   private players(): PlayerInfo[] {

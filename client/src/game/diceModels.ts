@@ -36,6 +36,10 @@ const LOOKS: Record<DiceId | 'plain', Look> = {
   thief: { top: '#62507f', bottom: '#251b38', pip: ['#e8e0f5', '#a79fc0'], one: ['#ff4a5a', '#a01020'], rough: 0.35, metal: 0.1, clearcoat: 0.8, bevel: 0.16, env: 1.6 },
   frost: { top: '#eefbff', bottom: '#8fd0f5', pip: ['#1d5a8c', '#0a2a4a'], one: ['#2a7fc0', '#0a3a6a'], rough: 0.08, metal: 0, clearcoat: 1, bevel: 0.2, env: 2.5, opacity: 0.9 },
   swap: { top: '#86f2e2', bottom: '#1f9e92', pip: ['#063a36', '#021a18'], one: ['#ff9a3a', '#b0560a'], rough: 0.3, metal: 0.1, clearcoat: 0.8, bevel: 0.2, env: 1.5 },
+  // ปิดด่าน: ไม้กั้นทาสีเหลือง-ดำ ขอบเหลี่ยม
+  blockade: { top: '#ffd84a', bottom: '#c98a0a', pip: ['#1e1e1e', '#000000'], one: ['#e0301c', '#7a0e06'], rough: 0.55, metal: 0.05, clearcoat: 0.3, bevel: 0.06, env: 1.1 },
+  // กับดัก: เหล็กขึ้นสนิมสีป่า
+  trap: { top: '#7d8a4e', bottom: '#2c3618', pip: ['#efe3c4', '#a8996e'], one: ['#d23a1e', '#6e1406'], rough: 0.7, metal: 0.45, clearcoat: 0.1, bevel: 0.12, env: 1.4 },
 };
 
 // ---------- ตัวลูกเต๋า ----------

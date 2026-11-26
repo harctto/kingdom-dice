@@ -48,9 +48,12 @@ export class GameView {
     this.el = document.createElement('div');
     this.el.className = 'game-root';
     this.scene = new GameScene(this.el);
-    this.hud = new Hud({ ...o, resetCamera: () => this.scene.resetCamera() });
+    this.hud = new Hud({ ...o, resetCamera: () => this.scene.resetCamera(), onSquarePick: () => this.refreshMarks() });
     this.el.append(this.hud.el);
-    this.scene.onTileClick = (i) => this.hud.showSquare(i);
+    // โหมดเลือกช่องให้ลูกเต๋า (ปิดด่าน/กับดัก) ได้สิทธิ์ก่อน ไม่งั้นเปิดรายละเอียดช่องตามปกติ
+    this.scene.onTileClick = (i) => {
+      if (!this.hud.pickSquare(i)) this.hud.showSquare(i);
+    };
     this.scene.onTileHover = (i, x, y) => this.hud.showTip(i, x, y);
     this.scene.onStep = () => sfx.step();
     this.scene.onJump = () => sfx.whoosh();
@@ -79,6 +82,7 @@ export class GameView {
     await this.scene.sync(initial, false);
     this.shown = initial;
     this.hud.update(initial);
+    this.refreshMarks();
     this.ready = true;
     this.hud.log(t('log.begins'), 'good');
     void this.pump();
@@ -135,6 +139,7 @@ export class GameView {
         await this.scene.sync(state, !skip, true);
         this.shown = state;
         this.hud.update(state);
+        this.refreshMarks();
         for (const e of events) if (e.t === 'gameOver') this.hud.log(t('log.over'), 'good');
         // วงแหวนที่ตัวละครของคนที่ถึงตา + ซูมไปช่องที่กำลังประมูล/เสนอซื้อ (ซูมออกเมื่อจบ)
         this.scene.setTurn(state.phase.t === 'over' ? null : state.current);
@@ -146,6 +151,13 @@ export class GameView {
     } finally {
       this.busy = false;
     }
+  }
+
+  /** เครื่องหมายปิดด่าน / กับดักของเรา / ไฮไลต์ช่องที่แตะเลือกได้ ตาม state ที่แสดงอยู่ */
+  private refreshMarks(): void {
+    const s = this.shown;
+    if (!s) return;
+    this.scene.setMarks({ blockade: s.blockade?.square ?? null, trap: s.trap?.square ?? null, pickable: this.hud.squareChoices() });
   }
 
   /** ช่องที่มีคนกำลังทำกิจกรรมอยู่ (ตัดสินใจซื้อ / ประมูล / เสนอซื้อ / จ่ายค่าเช่า) ให้มีแสงวิ่งที่ขอบ */
@@ -247,9 +259,19 @@ export class GameView {
       case 'roundEventEnd':
         return [t('log.eventEnd', { name: t(`event.${e.id}.name`) }), 'normal'];
       case 'skill': {
+        // blockade/trap: target = ช่อง (กับดักมาถึงเฉพาะเจ้าของ = เรา)
+        if (e.dice === 'blockade' || e.dice === 'trap') {
+          const mineSq = this.shown?.props[e.target!]?.owner === me;
+          return [t(`log.skill.${e.dice}`, { name: n(e.player), place: sqName(e.target!) }), e.dice === 'blockade' && mineSq ? 'bad' : 'good'];
+        }
         // loaded: target = แต้มที่เลือก (ไม่ใช่ผู้เล่น)
         const target = e.target === undefined || e.dice === 'loaded' ? '' : n(e.target);
         return [t(`log.skill.${e.dice}`, { name: n(e.player), target, v: e.dice === 'loaded' ? String(e.target) : '' }), e.dice !== 'loaded' && e.target === me ? 'bad' : 'good'];
+      }
+      case 'trap': {
+        const p = { name: n(e.player), owner: n(e.owner), place: sqName(e.square) };
+        if (e.player === me) return [t('log.trapYou', p), 'bad'];
+        return [t('log.trap', p), e.owner === me ? 'good' : 'normal'];
       }
       case 'perk':
         return [t(`log.perk.${e.dice}`, { name: n(e.player), amt: money(e.amount) }), 'good'];
@@ -296,7 +318,7 @@ export class GameView {
         const forward = (e.to - e.from + 40) % 40;
         const back = (e.from - e.to + 40) % 40;
         await sc.followWhile(e.player, async () => {
-          if (next?.t === 'jail' || forward === 0) await sc.jump(e.player, e.to);
+          if ((next?.t === 'jail' && !next.landed) || forward === 0) await sc.jump(e.player, e.to);
           else if (forward <= 12) await sc.walk(e.player, Array.from({ length: forward }, (_, i) => (e.from + i + 1) % 40));
           else if (back <= 3) await sc.walk(e.player, Array.from({ length: back }, (_, i) => (e.from - i - 1 + 40) % 40));
           else await sc.jump(e.player, e.to);
@@ -435,7 +457,33 @@ export class GameView {
         else if (e.dice === 'shield') sfx.clink();
         else sfx.whoosh();
         void sc.react(e.player, 'Cheering', 1000);
+        if (e.dice === 'blockade' || e.dice === 'trap') {
+          // วางเครื่องหมายทันที (ไม่รอ sync ท้ายชุด)
+          const cur = this.shown;
+          sc.setMarks({
+            blockade: e.dice === 'blockade' ? e.target! : (cur?.blockade?.square ?? null),
+            trap: e.dice === 'trap' ? e.target! : (cur?.trap?.square ?? null),
+            pickable: [],
+          });
+          if (e.dice === 'blockade') sfx.hammer();
+        }
         await sleep(800);
+        break;
+      }
+      case 'trap': {
+        // กับดักงับ: ทุกคนเห็น, คนที่โดนได้ป้ายใหญ่ว่าจ่ายให้ใคร
+        sfx.clink();
+        await sc.springTrap(e.square, e.player);
+        const amt = money(e.amount);
+        if (e.player === this.o.me) {
+          this.hud.showTurn(t('banner.trapYou', { amt, owner: this.name(e.owner) }), '#c0392b');
+          sfx.jail();
+        } else {
+          this.hud.showTurn(t('banner.trap', { name: this.name(e.player), owner: this.name(e.owner) }), seatStyle(e.owner).css);
+          if (e.owner === this.o.me) sfx.coins();
+        }
+        sc.floatText(`🪤 −${amt}`, e.square, '#ff7a6a');
+        await sleep(900);
         break;
       }
       case 'perk':

@@ -13,6 +13,8 @@ const SHIELD_MIN_RENT = 100; // shield: ใช้เมื่อค่าเช�
 const TWIN_MIN_CASH = 400; // twin: ทอยเบิ้ลเพิ่มเมื่อมีเงินพอรับความเสี่ยง (ติดคุกอยู่ = ใช้เพื่อออกคุกเสมอ)
 const LOADED_MIN_EDGE = 50; // loaded: เลือกแต้มเมื่อดีกว่าทอยเฉย ๆ อย่างน้อยเท่านี้ (หน่วยคะแนนด้านล่าง)
 const SWAP_MIN_SCORE = 80; // swap: สลับเมื่อช่องของคู่แข่งดีพอ
+const BLOCKADE_MIN_RENT = 100; // blockade: ปิดช่องคู่แข่งที่ค่าเช่าตั้งแต่เท่านี้ ในระยะทอยถึง (2-12 ช่องข้างหน้า)
+const TRAP_AHEAD = 7; // trap: วางห่างจากคู่แข่งคนถัดไป 7 ช่อง (ผลรวมเต๋าที่ออกบ่อยสุด)
 const RAIL_MIN_EDGE = 15; // rail: นั่งรถไฟเมื่อคะแนนช่องที่คาดว่าจะไปลงดีขึ้นอย่างน้อยเท่านี้
 const BUYOUT_COOLDOWN_TURNS = 6; // เสนอซื้อช่องที่ลงอยู่ซ้ำได้ทุก ๆ 6 ตา
 const TRADE_COOLDOWN_TURNS = 8; // บอทเสนอเทรดซ้ำได้ทุก ๆ 8 ตา (ประมาณสองรอบโต๊ะ) กันเสนอวนไม่จบ
@@ -68,6 +70,7 @@ function landScore(s: GameState, by: number, pos: number, cash: number): number 
   const pr = s.props[pos]!;
   switch (sq.kind) {
     case 'gotojail':
+    case 'jail':
       return -150;
     case 'tax':
       return -(sq.amount ?? 0);
@@ -126,6 +129,31 @@ function useSkillIfWorth(s: GameState, by: number): Action | null {
       if (s.phase.t !== 'end') return null;
       const rich = richest();
       return rich !== undefined && s.players.find((x) => x.id === rich)!.cash >= THIEF_AMOUNT * 1.5 ? { t: 'useSkill', by, target: rich } : null;
+    }
+    case 'blockade': {
+      // ก่อนทอย: ปิดช่องคู่แข่งที่แพงสุดในระยะ 2-12 ช่องข้างหน้า
+      if (s.phase.t !== 'roll' || p.inJail) return null;
+      const best = skillTargets(s, by)
+        .filter((i) => {
+          const d = (i - p.pos + BOARD_SIZE) % BOARD_SIZE;
+          return d >= 2 && d <= 12;
+        })
+        .map((i) => ({ i, rent: rentFor(s, i, 7) }))
+        .sort((a, b) => b.rent - a.rent)[0];
+      return best && best.rent >= BLOCKADE_MIN_RENT ? { t: 'useSkill', by, target: best.i } : null;
+    }
+    case 'trap': {
+      // ท้ายตา: วางกับดักข้างหน้าคู่แข่งคนถัดไป (ช่องที่วางไม่ได้ = ขยับไปช่องถัดไป)
+      if (s.phase.t !== 'end') return null;
+      const k = s.players.findIndex((x) => x.id === by);
+      const next = [1, 2, 3, 4, 5, 6, 7, 8].map((j) => s.players[(k + j) % s.players.length]!).find((x) => x.id !== by && !x.bankrupt);
+      if (!next) return null;
+      const ok = new Set(skillTargets(s, by));
+      for (let j = 0; j < BOARD_SIZE; j++) {
+        const sq = (next.pos + TRAP_AHEAD + j) % BOARD_SIZE;
+        if (ok.has(sq)) return { t: 'useSkill', by, target: sq };
+      }
+      return null;
     }
     default:
       return null;

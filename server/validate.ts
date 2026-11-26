@@ -58,7 +58,8 @@ function parseAction(a: unknown): GameActionMsg | null {
       return SQUARE(a.square) ? { t: a.t, square: a.square } : null;
     case 'useSkill':
       if (a.target === undefined) return { t: 'useSkill' };
-      return isInt(a.target) && a.target >= 0 && a.target < 16 ? { t: 'useSkill', target: a.target } : null;
+      // target = id ผู้เล่น / แต้ม 1-6 / ช่อง 0-39 (engine ตรวจความถูกต้องอีกที)
+      return isInt(a.target) && a.target >= 0 && a.target < 40 ? { t: 'useSkill', target: a.target } : null;
     case 'propose': {
       const give = parseSide(a.give);
       const get = parseSide(a.get);
