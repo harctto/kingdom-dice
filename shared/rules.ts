@@ -3,7 +3,7 @@
 
 import { BOARD_SIZE, GO_TO_JAIL_POS, JAIL_POS, RAILROADS, SQUARES, UTILITIES, groupSquares, isOwnable, square } from './board.ts';
 import { CHANCE, CHEST, DOOM, DOOM_ID, DOOM_ODDS, cardOf, deckCards } from './cards.ts';
-import { BUILDER_DISCOUNT, DICE, GOLDEN_BONUS, LUCKY_SEVEN_BONUS, MERCHANT_DISCOUNT, THIEF_AMOUNT, TYCOON_RENT, round5, type DiceInfo } from './dice.ts';
+import { BUILDER_DISCOUNT, DICE, GOLDEN_BONUS, INSURANCE_RENT, MERCHANT_DISCOUNT, THIEF_AMOUNT, TYCOON_RENT, round5, type DiceInfo } from './dice.ts';
 import type {
   Action,
   ApplyResult,
@@ -330,6 +330,18 @@ function run(s: GameState, a: Action, rng: Rng, ev: GameEvent[]): void {
       needPhase(s, 'fate');
       return rollFate(s, ev, rng);
 
+    case 'pickCard': {
+      needTurn(s, a.by);
+      needPhase(s, 'oracle');
+      if (a.index !== 0 && a.index !== 1) fail('Pick one of the two cards');
+      const ph = s.phase as Extract<Phase, { t: 'oracle' }>;
+      const top = [s[ph.deck].shift(), s[ph.deck].shift()];
+      if (top[0] !== ph.cards[0] || top[1] !== ph.cards[1]) fail('Deck changed');
+      s[ph.deck].push(ph.cards[1 - a.index] as number); // ใบที่ไม่เลือกไปท้ายกอง
+      if (applyCard(s, ev, rng, ph.deck, ph.cards[a.index] as number)) afterLanding(s, ev);
+      return;
+    }
+
     case 'auction': {
       needTurn(s, a.by);
       needPhase(s, 'buy');
@@ -494,10 +506,6 @@ function roll(s: GameState, ev: GameEvent[], rng: Rng, force: { d1?: number; dou
   const dbl = d1 === d2;
   s.lastRoll = [d1, d2];
   ev.push({ t: 'roll', player: p.id, dice: [d1, d2] });
-  if (p.dice === 'luckySeven' && d1 + d2 === 7) {
-    p.cash += LUCKY_SEVEN_BONUS;
-    ev.push({ t: 'perk', player: p.id, dice: 'luckySeven', amount: LUCKY_SEVEN_BONUS });
-  }
 
   if (p.inJail) {
     s.rollAgain = false;
@@ -599,7 +607,9 @@ function land(s: GameState, ev: GameEvent[], rng: Rng, opts: { rentMult?: number
         s.lastRoll = [d1, d2];
         ev.push({ t: 'roll', player: p.id, dice: [d1, d2] });
       }
-      const amount = rentFor(s, p.pos, dice, opts);
+      const full = rentFor(s, p.pos, dice, opts);
+      const amount = p.dice === 'insurance' ? Math.round(full * INSURANCE_RENT) : full;
+      if (full > amount) ev.push({ t: 'perk', player: p.id, dice: 'insurance', amount: full - amount });
       if (amount <= 0) return true;
       s.phase = { t: 'rent', square: p.pos, owner: pr.owner, amount };
       return false;
@@ -649,7 +659,16 @@ function drawCard(s: GameState, ev: GameEvent[], rng: Rng, deck: DeckName): bool
     s.phase = { t: 'fate', deck };
     return false;
   }
-  const id = s[deck].shift() as number;
+  // oracle: เห็น 2 ใบบนสุด ยังไม่หยิบออกจากกองจนกว่าจะเลือก (ล้มละลายกลางทาง = ไพ่ไม่หาย)
+  if (cur(s).dice === 'oracle' && s[deck].length >= 2) {
+    s.phase = { t: 'oracle', deck, cards: [s[deck][0] as number, s[deck][1] as number] };
+    return false;
+  }
+  return applyCard(s, ev, rng, deck, s[deck].shift() as number);
+}
+
+/** ใช้ผลไพ่ id (หยิบออกจากกองแล้ว): คืนกองท้ายสุด ยกเว้นบัตรออกคุกที่ผู้เล่นเก็บไว้ */
+function applyCard(s: GameState, ev: GameEvent[], rng: Rng, deck: DeckName, id: number): boolean {
   const card = cardOf(deck, id);
   const p = cur(s);
   const e = card.effect;

@@ -137,6 +137,11 @@ h1 { font-size: 36px; }
 .card-face { width: min(320px, 82vw); padding: 18px; text-align: center; color: #24160a; font-family: var(--font); }
 .card-face strong { font-family: var(--display); }
 .card-face p { margin: 10px 0 0; font-size: 18px; }
+/* เต๋านักพยากรณ์: ไพ่ 2 ใบให้กดเลือกใน dock */
+.hud button.oracle-card.card-face { width: min(240px, 42vw); padding: 12px 14px; cursor: pointer; background: var(--parch, #f1e5c4); color: #24160a; border: 5px double #7a2a18; border-radius: 6px; text-shadow: none; box-shadow: inset 0 0 24px rgba(120, 80, 30, 0.35), 0 8px 20px rgba(0, 0, 0, 0.5); transition: transform 0.15s, box-shadow 0.15s; }
+.hud button.oracle-card.card-face.chest { border-color: #20407a; }
+.oracle-card.card-face p { font-size: 15px; margin-top: 6px; }
+.hud button.oracle-card.card-face:hover, .hud button.oracle-card.card-face:focus-visible { transform: translateY(-4px) scale(1.03); box-shadow: 0 0 0 3px #f5d98a, 0 14px 30px rgba(0, 0, 0, 0.6); }
 
 .modal-wrap { position: absolute; inset: 0; pointer-events: none; }
 .modal-wrap.open { pointer-events: auto; }

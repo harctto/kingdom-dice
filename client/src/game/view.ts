@@ -439,7 +439,7 @@ export class GameView {
         break;
       }
       case 'perk':
-        sc.floatText(`+${money(e.amount)}`, sc.pieceSquare(e.player), '#9be08a');
+        sc.floatText(e.dice === 'insurance' ? `☂️ −${money(e.amount)}` : `+${money(e.amount)}`, sc.pieceSquare(e.player), '#9be08a');
         if (e.player === this.o.me) sfx.coins();
         else sfx.coin();
         await sleep(450);

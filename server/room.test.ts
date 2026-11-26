@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { AFK_STRIKES_MAX, BOT_DELAY_MS, LOBBY_MAX_WAIT_SEC, PICK_REVEAL_MS, PICK_SEC, RECONNECT_GRACE_SEC, ROOMS_PER_IP, TURN_SEC } from '../shared/constants.ts';
+import { AFK_STRIKES_MAX, BOT_DELAY_MS, LOBBY_MAX_WAIT_SEC, PICK_ALL_SEC, PICK_REVEAL_MS, PICK_SEC, RECONNECT_GRACE_SEC, ROOMS_PER_IP, TURN_SEC } from '../shared/constants.ts';
 import type { ServerMsg } from '../shared/protocol.ts';
 import { seededRng } from '../shared/rules.ts';
 import { Room, type Conn, type RoomEnv, type Seat } from './room.ts';
@@ -513,18 +513,26 @@ describe('dice pick phase', () => {
     assert.equal(f.room.act(f.seats[0]!, { t: 'roll' }), 'No game is running');
   });
 
-  it('first come first served: a taken die and a second pick are refused', () => {
+  it('first come first served: a taken die is refused, but you can switch to a free one', () => {
     const f = startPick();
     assert.equal(f.room.pickDice(f.seats[0]!, 'golden'), null);
     assert.equal(f.room.pickDice(f.seats[1]!, 'golden'), 'Dice already taken');
-    assert.equal(f.room.pickDice(f.seats[0]!, 'tycoon'), 'You already picked');
-    assert.equal(f.room.pickDice(f.seats[1]!, 'tycoon'), null);
-    assert.deepEqual(f.conns[2]!.lastRoom().pick?.picks, { 0: 'golden', 1: 'tycoon' });
+    assert.equal(f.room.pickDice(f.seats[0]!, 'golden'), null, 'same die again = no-op');
+    assert.equal(f.room.pickDice(f.seats[0]!, 'tycoon'), null, 'switch');
+    assert.equal(f.room.pickDice(f.seats[1]!, 'golden'), null, 'the old die is free again');
+    assert.equal(f.room.pickDice(f.seats[1]!, 'tycoon'), 'Dice already taken');
+    assert.deepEqual(f.conns[2]!.lastRoom().pick?.picks, { 0: 'tycoon', 1: 'golden' });
   });
 
-  it('everyone picks → the result is shown briefly, then the game starts with those dice', () => {
+  it('everyone picks → a short grace to switch, the result is shown briefly, then the game starts with those dice', () => {
     const f = startPick();
     (['golden', 'twin', 'shield', 'swap'] as const).forEach((d, i) => assert.equal(f.room.pickDice(f.seats[i]!, d), null));
+    assert.equal(f.conns[0]!.lastRoom().pick?.locked, false, 'still open for a change of mind');
+    assert.equal(f.conns[0]!.lastRoom().pick?.endsInMs, PICK_ALL_SEC * 1000);
+    assert.equal(f.room.pickDice(f.seats[3]!, 'frost'), null);
+    assert.equal(f.room.pickDice(f.seats[3]!, 'swap'), null);
+    f.c.advance(PICK_ALL_SEC + 0.1);
+    f.room.tick(f.c.now());
     assert.equal(f.room.game === null, true, 'reveal first');
     assert.equal(f.conns[0]!.lastRoom().pick?.locked, true);
     assert.equal(f.room.pickDice(f.seats[0]!, 'frost'), 'Not picking now');
@@ -562,9 +570,12 @@ describe('dice pick phase', () => {
     room.setReady(h, true);
     for (let i = 0; i < 3; i++) assert.equal(room.hostAction(h, 'addBot'), null);
     assert.equal(room.hostAction(h, 'start'), null);
-    assert.equal(room.pickDice(h, 'luckySeven'), null); // คนเดียวที่เป็นคนจริง เลือกแล้ว = ล็อกทันที
+    assert.equal(room.pickDice(h, 'insurance'), null); // คนเดียวที่เป็นคนจริง เลือกแล้ว = เหลือ PICK_ALL_SEC แล้วล็อก
+    assert.equal((room as any).pick.picks.size, 1);
+    c.advance(PICK_ALL_SEC + 0.1);
+    room.tick(c.now());
     assert.equal((room as any).pick.picks.size, 4);
-    assert.equal((room as any).pick.picks.get(h.id), 'luckySeven');
+    assert.equal((room as any).pick.picks.get(h.id), 'insurance');
   });
 
   it('resuming during the pick screen shows the picks so far', () => {

@@ -1,13 +1,13 @@
-// ลูกเต๋า 12 แบบ: ผู้เล่นเลือกก่อนเริ่มเกม (เลือกซ้ำกันไม่ได้) แต่ละแบบมีความสามารถต่างกัน
+// ลูกเต๋า 13 แบบ: ผู้เล่นเลือกก่อนเริ่มเกม (เลือกซ้ำกันไม่ได้) แต่ละแบบมีความสามารถต่างกัน
 // ติดตัว (passive) = ทำงานเองตลอดเกม, กดใช้ (active) = ใช้ซ้ำได้พร้อมคูลดาวน์ (นับเป็นจำนวนตาของเจ้าของ)
 // ตัวเลขทั้งหมดปรับได้ที่นี่ที่เดียว
 
 import type { DiceId, Phase } from './types.ts';
 
-export const DICE_IDS: readonly DiceId[] = ['golden', 'luckySeven', 'merchant', 'builder', 'key', 'tycoon', 'twin', 'loaded', 'shield', 'thief', 'frost', 'swap'];
+export const DICE_IDS: readonly DiceId[] = ['golden', 'insurance', 'merchant', 'builder', 'key', 'tycoon', 'oracle', 'twin', 'loaded', 'shield', 'thief', 'frost', 'swap'];
 
 export const GOLDEN_BONUS = 100; // golden: เงินเดือนผ่าน Go เพิ่ม
-export const LUCKY_SEVEN_BONUS = 70; // luckySeven: ทอยแต้มรวม 7
+export const INSURANCE_RENT = 0.75; // insurance: ค่าเช่าที่ต้องจ่าย (ลด 25%)
 export const MERCHANT_DISCOUNT = 0.15; // merchant: ลดราคาซื้อช่องว่าง (ประมูลไม่ลด)
 export const BUILDER_DISCOUNT = 0.25; // builder: ลดค่าสร้างบ้าน
 export const TYCOON_RENT = 1.2; // tycoon: ค่าเช่าที่เก็บได้
@@ -29,11 +29,12 @@ const passive: DiceInfo = { kind: 'passive', cooldown: 0, arg: 'none', phases: [
 
 export const DICE: Record<DiceId, DiceInfo> = {
   golden: passive,
-  luckySeven: passive,
+  insurance: passive,
   merchant: passive,
   builder: passive,
   key: passive,
   tycoon: passive,
+  oracle: passive, // หยิบไพ่ Chance/Chest ได้ 2 ใบ เลือกใช้ 1 (phase oracle)
   twin: { kind: 'active', cooldown: 4, arg: 'none', phases: ['roll'] }, // ทอยแล้วออกแต้มเบิ้ลทันที (ได้ทอยซ้ำ)
   loaded: { kind: 'active', cooldown: 4, arg: 'value', phases: ['roll'] }, // เลือกแต้มให้ลูกหนึ่ง อีกลูกสุ่ม แล้วทอยทันที
   shield: { kind: 'active', cooldown: 5, arg: 'none', phases: ['rent'] }, // ยกเว้นค่าเช่าที่ต้องจ่ายอยู่

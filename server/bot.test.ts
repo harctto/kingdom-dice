@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { applyAction, createGame, seededRng, standings, whoActs } from '../shared/rules.ts';
+import { applyAction, createGame, MAX_JAIL_TURNS, seededRng, standings, whoActs } from '../shared/rules.ts';
+import { JAIL_POS } from '../shared/board.ts';
 import { DICE_IDS } from '../shared/dice.ts';
-import type { DiceId, GameState } from '../shared/types.ts';
+import type { Action, DiceId, GameEvent, GameState } from '../shared/types.ts';
 import { chooseAction, newBotMemory, tradeGain } from './bot.ts';
 
 function check(s: GameState): void {
@@ -15,6 +16,38 @@ function check(s: GameState): void {
   for (const pr of s.props) pr.houses === 5 ? hotels++ : (houses += pr.houses);
   assert.equal(houses + s.houseSupply, 32);
   assert.equal(hotels + s.hotelSupply, 12);
+}
+
+/** คนที่ติดคุกออกได้ 4 ทางเท่านั้น: ทอยเบิ้ล / กดจ่ายค่าปรับ / ใช้การ์ดพ้นคุก / ทอยไม่เบิ้ลครบ 3 ตาแล้วถูกหักค่าปรับ (รวมจ่ายหนี้ค่าปรับนั้นทีหลัง).
+ *  ระหว่างติดคุกต้องอยู่ช่องคุก และห้ามย้ายตำแหน่งถ้ายังไม่ได้ออกคุกใน action นั้น */
+function checkJail(before: GameState, a: Action, events: GameEvent[], after: GameState): void {
+  for (const q of after.players) if (q.inJail) assert.equal(q.pos, JAIL_POS, `player ${q.id} in jail off the jail square after ${JSON.stringify(a)}: ${JSON.stringify(events)} (before pos ${before.players.find((x) => x.id === q.id)!.pos}, inJail ${before.players.find((x) => x.id === q.id)!.inJail}, phase ${JSON.stringify(before.phase)})`);
+  for (const was of before.players) {
+    if (!was.inJail) continue;
+    const now = after.players.find((x) => x.id === was.id)!;
+    if (now.bankrupt) continue;
+    const out = events.find((e) => e.t === 'jailOut' && e.player === was.id) as Extract<GameEvent, { t: 'jailOut' }> | undefined;
+    const ctx = `player ${was.id} after ${JSON.stringify(a)}: ${JSON.stringify(events)}`;
+    if (!out) {
+      assert.ok(now.inJail, `left jail without a jailOut event — ${ctx}`);
+      assert.equal(now.pos, JAIL_POS, `moved while in jail — ${ctx}`);
+      continue;
+    }
+    // เหตุการณ์ก่อน jailOut ต้องอธิบายได้ว่าออกทางไหน
+    const prior = events.slice(0, events.indexOf(out));
+    const rolls = prior.filter((e): e is Extract<GameEvent, { t: 'roll' }> => e.t === 'roll' && e.player === was.id);
+    if (out.how === 'doubles') {
+      assert.ok(rolls.length === 1 && rolls[0]!.dice[0] === rolls[0]!.dice[1], `doubles exit without a doubles roll — ${ctx}`);
+    } else if (out.how === 'card') {
+      assert.equal(a.t, 'useJailCard', `card exit without useJailCard — ${ctx}`);
+      assert.ok(was.jailCards.length > 0, `card exit without holding a card — ${ctx}`); // หลังออกอาจหยิบได้ใบใหม่ทันที จึงไม่นับจำนวนที่เหลือ
+    } else {
+      const paid = a.t === 'payJail';
+      const third = a.t !== 'payJail' && rolls.length === 1 && rolls[0]!.dice[0] !== rolls[0]!.dice[1] && was.jailTurns === MAX_JAIL_TURNS - 1;
+      const debt = before.phase.t === 'debt' && before.phase.resume.t === 'jailMove';
+      assert.ok(paid || third || debt, `fine exit that was neither payJail, the forced third turn nor its debt — ${ctx}`);
+    }
+  }
 }
 
 describe('server bot', () => {
@@ -127,6 +160,7 @@ describe('server bot', () => {
         const a = chooseAction(s, who, mem);
         const r = applyAction(s, a, rng);
         assert.ok(r.ok, `seed ${seed} step ${step}: ${JSON.stringify(a)} → ${r.ok ? '' : r.error}`);
+        if (r.ok) checkJail(s, a, r.events, r.state);
         s = r.state;
         check(s);
         for (const e of r.events) if (e.t === 'skill') skillsUsed.add(e.dice);
@@ -166,6 +200,8 @@ describe('server bot', () => {
             if (k === 0) {
               if (s.phase.t !== 'auction') p.cash = rng.int(60);
             } else if (k === 1) {
+              // เข้าคุกได้จริงเฉพาะตอนเริ่มตา/จบตา (กลางการตัดสินใจหลังลงช่อง เช่น rail/buy ตัวหมากไม่ได้อยู่ในคุก)
+              if (s.phase.t !== 'roll' && s.phase.t !== 'end') continue;
               p.inJail = true;
               p.jailTurns = 2;
               p.pos = 10;
@@ -180,6 +216,7 @@ describe('server bot', () => {
           const a = chooseAction(s, who, mem, useSkills);
           const r = applyAction(s, a, rng);
           assert.ok(r.ok, `seed ${seed} step ${step}: ${JSON.stringify(a)} in ${JSON.stringify(s.phase)} → ${r.ok ? '' : r.error}`);
+          checkJail(s, a, r.events, r.state);
           s = r.state;
           check(s);
         }

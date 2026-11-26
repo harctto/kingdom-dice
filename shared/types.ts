@@ -29,8 +29,8 @@ export interface Square {
 
 export type DeckName = 'chance' | 'chest';
 
-/** ลูกเต๋า 12 แบบที่ผู้เล่นเลือกก่อนเริ่มเกม (ความสามารถอยู่ใน dice.ts): ติดตัว = golden/luckySeven/merchant/builder/key/tycoon, กดใช้ = twin/loaded/shield/thief/frost/swap */
-export type DiceId = 'golden' | 'luckySeven' | 'merchant' | 'builder' | 'key' | 'tycoon' | 'twin' | 'loaded' | 'shield' | 'thief' | 'frost' | 'swap';
+/** ลูกเต๋า 13 แบบที่ผู้เล่นเลือกก่อนเริ่มเกม (ความสามารถอยู่ใน dice.ts): ติดตัว = golden/insurance/merchant/builder/key/tycoon/oracle, กดใช้ = twin/loaded/shield/thief/frost/swap */
+export type DiceId = 'golden' | 'insurance' | 'merchant' | 'builder' | 'key' | 'tycoon' | 'oracle' | 'twin' | 'loaded' | 'shield' | 'thief' | 'frost' | 'swap';
 
 /** อีเวนต์ประจำรอบ (ทุก ๆ EVENT_EVERY รอบ): festival = เงินเดือน Go ×2, boom = ค่าเช่า +50%, drought = ชุดสีที่สุ่มได้ไม่เก็บค่าเช่า, bandits = โจรปล้นคนที่มีเงินสดมากสุด */
 export type EventId = 'festival' | 'boom' | 'drought' | 'bandits';
@@ -77,6 +77,7 @@ export type Phase =
   | { t: 'rent'; square: number; owner: number; amount: number } // ลงช่องของคนอื่น: จ่ายค่าเช่า หรือเสนอซื้อช่องนั้น
   | { t: 'auction'; square: number; bid: number; bidder: number | null; order: number[]; active: number[]; turn: number }
   | { t: 'rail'; square: number } // ลงทางรถไฟของตัวเองและมีทางรถไฟอื่นของตัวเองอีก: เลือกนั่งไปอีกที่ (ride) หรือไม่ไป (skipRail)
+  | { t: 'oracle'; deck: DeckName; cards: [number, number] } // ลูกเต๋า oracle หยิบไพ่: เห็น 2 ใบบนสุดของกอง เลือกใช้ 1 ใบ (pickCard) อีกใบไปท้ายกอง
   | { t: 'fate'; deck: DeckName } // จับได้การ์ดล้มละลาย: ผู้เล่นต้องกด rollFate ทอยเต๋า 2 ลูก (≥7 รอด +$200, ≤6 ล้มละลาย)
   | { t: 'debt'; creditor: number | null; amount: number; each?: number; resume: Resume } // ต้องหาเงิน (จำนอง/ขายบ้าน) หรือล้มละลาย
   | { t: 'end' } // จัดการทรัพย์สิน/เทรด/จบตา
@@ -156,6 +157,7 @@ export type Action =
   | { t: 'ride'; by: number; to: number } // phase rail: นั่งรถไฟไปทางรถไฟอีกที่ของตัวเอง (ฟรี ไม่ได้เงินเดือน Go)
   | { t: 'skipRail'; by: number } // phase rail: ไม่ไป
   | { t: 'rollFate'; by: number } // phase fate: ทอยเต๋าตัดสินการ์ดล้มละลาย
+  | { t: 'pickCard'; by: number; index: number } // phase oracle: เลือกไพ่ใบที่ index (0/1) ของ phase.cards
   /** กดใช้ความสามารถของลูกเต๋า: thief/frost/swap ต้องระบุ target = id ผู้เล่น, loaded ต้องระบุ target = แต้ม 1-6 */
   | { t: 'useSkill'; by: number; target?: number };
 
@@ -189,7 +191,7 @@ export type GameEvent =
   | { t: 'roundEventEnd'; id: EventId }
   /** กดใช้ความสามารถ (target = id ผู้เล่นเป้าหมาย หรือแต้มที่เลือกถ้าเป็น loaded) */
   | { t: 'skill'; player: number; dice: DiceId; target?: number }
-  /** ลูกเต๋าติดตัวให้เงินจากธนาคาร (luckySeven) */
+  /** ลูกเต๋าติดตัวทำงาน: insurance = ลดค่าเช่าที่ต้องจ่ายไป amount */
   | { t: 'perk'; player: number; dice: DiceId; amount: number }
   /** swap: a ย้ายไป posA, b ย้ายไป posB */
   | { t: 'swap'; a: number; b: number; posA: number; posB: number }

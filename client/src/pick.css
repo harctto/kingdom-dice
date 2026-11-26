@@ -1,9 +1,21 @@
-/* หน้าเลือกลูกเต๋า 12 แบบ (อิงรูปอ้างอิง): พื้นไม้เข้ม + กรอบทองรอบนอก, ป้ายหัวเรื่อง, นาฬิกาทอง, การ์ด 4x3, ปุ่มเขียวมีปีก + ปุ่มแดงขอบเหล็ก
+/* หน้าเลือกลูกเต๋า 13 แบบ (อิงรูปอ้างอิง): พื้นหลังเป็นบอร์ดเกม (board_bg.jpg) + แผงกระจกเข้ม + กรอบทองรอบนอก, ป้ายหัวเรื่อง, นาฬิกาทอง, การ์ด 4x3, ปุ่มเขียวมีปีก + ปุ่มแดงขอบเหล็ก
    ชิ้นภาพ: /assets/ui/pick/*.png (ตัดจากรูปอ้างอิงด้วย scripts/dice/cut_pick_ui.py) ค่า slice ของ border-image อ้างอิงพิกเซลในรูปเหล่านั้น */
 
-.pick-screen { display: flex; width: 100%; max-width: 1240px; height: calc(100dvh - 32px); margin: auto; }
+.pick-screen { display: flex; width: 100%; max-width: 1240px; height: calc(100dvh - 32px); margin: auto; isolation: isolate; /* ให้ ::before (z -1) วาดเหนือพื้นของ body */ }
 /* ทั้งหน้าพอดีจอ ไม่ต้องเลื่อน: ส่วนหัว/นาฬิกา/ปุ่มสูงคงที่ ตารางการ์ดกินพื้นที่ที่เหลือ */
 #app:has(> .pick-screen) { padding-top: 16px; padding-bottom: 16px; }
+/* พื้นหลังทั้งหน้า = ภาพบอร์ดเกมจริง (เรนเดอร์จากฉาก 3D) เบลอ+หรี่เล็กน้อย แทนพื้นไม้น้ำตาลของ body */
+.pick-screen::before {
+  content: '';
+  position: fixed;
+  inset: -12px;
+  z-index: -1;
+  background:
+    radial-gradient(ellipse at 50% 50%, transparent 35%, rgba(0, 0, 0, 0.45) 100%),
+    url(/assets/ui/pick/board_bg.jpg) center / cover no-repeat,
+    #3f7f2a;
+  filter: blur(2px) saturate(1.05) brightness(0.85);
+}
 
 .pick-frame {
   position: relative;
@@ -14,12 +26,15 @@
   flex-direction: column;
   min-height: 0;
   padding: 8px 18px 0;
+  /* กระจกเข้มโปร่งแสง ให้เห็นบอร์ดเกมด้านหลัง (ไม่ใช้พื้นไม้น้ำตาลแล้ว) */
   background:
-    radial-gradient(ellipse at 50% 0%, rgba(255, 190, 90, 0.14), transparent 55%),
-    radial-gradient(ellipse at 50% 100%, rgba(0, 0, 0, 0.45), transparent 60%),
-    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.16) 0 2px, transparent 2px 11px, rgba(255, 255, 255, 0.025) 11px 12px, transparent 12px 27px),
-    linear-gradient(#3d2615, #241509);
-  background-clip: padding-box;
+    radial-gradient(ellipse at 50% 0%, rgba(255, 220, 140, 0.1), transparent 55%),
+    linear-gradient(rgba(14, 22, 34, 0.5), rgba(8, 14, 24, 0.62));
+  /* พื้นเข้มเต็มถึงขอบทอง (ขอบในรูป frame_gold อยู่ชิดนอก ส่วนในของ border โปร่ง) จะได้ไม่มีช่องว่างระหว่างเส้นทองกับพื้นเข้ม */
+  background-clip: border-box;
+  background-origin: border-box;
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
   text-align: center;
 }
@@ -62,7 +77,8 @@
 @keyframes pt-pulse { 50% { transform: scale(1.12); text-shadow: 0 2px 0 #140a03, 0 0 16px rgba(255, 90, 60, 0.8); } }
 
 /* ---------- การ์ด ---------- */
-.dice-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr)); gap: clamp(8px, 1.6vh, 14px) 16px; padding: 6px 4px; text-align: left; }
+.dice-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(min-content, 1fr)); gap: clamp(8px, 1.6vh, 14px) 16px; padding: 6px 4px; text-align: left; overflow-y: auto; }
+@media (min-width: 1500px) and (min-height: 681px) { .dice-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(min-content, 1fr)); } }
 .dice-card {
   position: relative;
   display: grid;
@@ -241,7 +257,7 @@
   .pick-detail b { font-family: var(--display); margin-right: 6px; }
 }
 @media (max-width: 1100px) {
-  .dice-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(0, 1fr)); }
+  .dice-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(5, minmax(min-content, 1fr)); }
 }
 @media (max-width: 760px) {
   .pick-screen { height: calc(100dvh - 16px); }
@@ -252,11 +268,11 @@
   .pick-sub { display: none; }
   .pick-timer { width: 104px; height: 60px; margin: 2px auto 0; }
   .pt-num { font-size: 18px; }
-  .dice-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(6, minmax(0, 1fr)); gap: 6px 8px; padding: 2px 0; }
+  .dice-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(7, minmax(min-content, 1fr)); gap: 6px 8px; padding: 2px 0; }
   .dice-card { grid-template-columns: clamp(30px, 5.5vh, 46px) minmax(0, 1fr); grid-template-areas: 'img name' 'tags tags'; border-width: 12px; border-image-width: 12px; column-gap: 6px; }
   .dice-card:hover:not(:disabled), .dice-card:focus-visible, .dice-card.sel, .dice-card.mine { border-image-width: 21px; border-image-outset: 9px; }
   .dice-img { width: clamp(30px, 5.5vh, 46px); height: clamp(30px, 5.5vh, 46px); }
-  .dice-name { font-size: 12.5px; }
+  .dice-name { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .dice-tags { margin: 2px 0 0; }
   .dice-kind { height: 20px; font-size: 10px; border-width: 0 5px 0 18px; border-image-width: 0 5px 0 18px; }
   .dice-kind.active { border-width: 0 5px 0 21px; border-image-width: 0 5px 0 21px; }

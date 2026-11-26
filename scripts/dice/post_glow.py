@@ -1,6 +1,6 @@
 """ใส่แสงเรืองรอบตัว + ละอองประกายให้รูปเรนเดอร์ลูกเต๋า แล้วย่อเป็นรูปสำหรับหน้าเลือกลูกเต๋า/แผงลูกเต๋า
 
-    python scripts/dice/post_glow.py <render_dir> <out_dir> [size]
+    python scripts/dice/post_glow.py <render_dir> <out_dir> [size] [id,id,...]
 """
 import os
 import sys
@@ -16,11 +16,12 @@ os.makedirs(out, exist_ok=True)
 # สีแสงเรือง, ความแรง (0 = ไม่มี), จำนวนละอองประกาย
 GLOW = {
     'golden': ('#ffc93a', 1.0, 26),
-    'luckySeven': ('#9ff0c8', 0.35, 0),
+    'insurance': ('#f3d48a', 0.3, 0),
     'merchant': ('#e8b070', 0.0, 0),
     'builder': ('#ffc040', 0.0, 0),
     'key': ('#dfe6f0', 0.0, 0),
     'tycoon': ('#ffd27a', 0.0, 0),
+    'oracle': ('#8a6cff', 0.9, 18),
     'twin': ('#c48cff', 0.85, 14),
     'loaded': ('#ff4a10', 1.0, 0),
     'shield': ('#3f95ff', 0.9, 10),
@@ -36,7 +37,10 @@ def hexc(s):
     return np.array([int(s[i:i + 2], 16) for i in (0, 2, 4)], np.float32) / 255
 
 
+ONLY = sys.argv[4].split(',') if len(sys.argv) > 4 else None
 for die, (color, power, nsparks) in GLOW.items():
+    if ONLY and die not in ONLY:
+        continue
     im = np.asarray(Image.open(os.path.join(src, f'{die}.png')).convert('RGBA'), np.float32) / 255
     H, W = im.shape[:2]
     a = im[..., 3]

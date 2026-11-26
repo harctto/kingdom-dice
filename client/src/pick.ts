@@ -1,4 +1,4 @@
-// หน้าเลือกลูกเต๋า: แสดงหลังกดเริ่มเกม (state = playing แต่ server ยังไม่มีเกม). เลือกก่อนได้ก่อน เลือกซ้ำกันไม่ได้
+// หน้าเลือกลูกเต๋า: แสดงหลังกดเริ่มเกม (state = playing แต่ server ยังไม่มีเกม). เลือกก่อนได้ก่อน เลือกซ้ำกันไม่ได้ เปลี่ยนใจได้จนกว่าจะล็อก
 // หน้านี้ถูกวาดใหม่ทุกครั้งที่ server ส่ง room (มีรายการที่เลือกแล้วล่าสุด) ส่วนที่คลิกเลือกไว้ (ยังไม่ยืนยัน) จำไว้ในตัวแปรโมดูล
 // หน้าตาอิงรูปอ้างอิง: ชิ้น UI ตัดไว้ที่ public/assets/ui/pick/ (scripts/dice/cut_pick_ui.py), รูปลูกเต๋าเรนเดอร์จาก Blender (diceImage)
 
@@ -29,11 +29,11 @@ export function renderPick(v: RoomView): HTMLElement {
   const picks = pick?.picks ?? {};
   const takenBy = new Map<DiceId, number>(Object.entries(picks).map(([seat, d]) => [d as DiceId, Number(seat)]));
   if (sent && takenBy.has(sent) && takenBy.get(sent) !== v.me) sent = null; // มีคนได้ไปก่อน
-  if (!pick) sent = null;
-  const mine = (picks[v.me] as DiceId | undefined) ?? sent ?? undefined;
+  if (!pick || (sent && picks[v.me] === sent)) sent = null; // server ยืนยันแล้ว
+  const mine = sent ?? (picks[v.me] as DiceId | undefined) ?? undefined;
   const nameOf = (seat: number) => v.room.players.find((p) => p.id === seat)?.name ?? t('hud.player', { n: seat + 1 });
-  if (selected && takenBy.has(selected)) selected = null; // มีคนชิงตัดหน้า: ต้องเลือกใหม่
-  if (mine) selected = null;
+  if (selected && takenBy.has(selected) && takenBy.get(selected) !== v.me) selected = null; // มีคนชิงตัดหน้า: ต้องเลือกใหม่
+  if (selected === mine) selected = null;
   const locked = pick?.locked === true;
 
   // ---------- นาฬิกา ----------
@@ -52,9 +52,19 @@ export function renderPick(v: RoomView): HTMLElement {
   }, 250);
 
   // ---------- ปุ่มล่าง ----------
-  const chooseLabel = () => (mine ? (locked ? t('pick.starting') : t('pick.waiting')) : selected ? t('pick.choose', { dice: t(`dice.${selected}.name`) }) : t('pick.title'));
-  const choose = h('button', { class: 'pick-btn choose', type: 'button', disabled: selected === null || mine !== undefined || locked }, h('span', {}, chooseLabel())) as HTMLButtonElement;
-  if (mine) choose.classList.add('done');
+  // เลือกไว้แล้วและคลิกลูกอื่น = ปุ่มเปลี่ยน; ยังไม่คลิกอะไร = ป้ายรอ (ยังเปลี่ยนได้)
+  const changing = () => selected !== null && selected !== mine && !locked;
+  const chooseLabel = () =>
+    locked ? (mine ? t('pick.starting') : t('pick.title'))
+    : changing() ? t(mine ? 'pick.change' : 'pick.choose', { dice: t(`dice.${selected}.name`) })
+    : mine ? t('pick.waiting') : t('pick.title');
+  const choose = h('button', { class: 'pick-btn choose', type: 'button', disabled: !changing() || sent !== null }, h('span', {}, chooseLabel())) as HTMLButtonElement;
+  const syncChoose = () => {
+    choose.classList.toggle('done', mine !== undefined && !changing());
+    choose.disabled = !changing() || sent !== null;
+    choose.firstElementChild!.textContent = chooseLabel();
+  };
+  syncChoose();
   choose.addEventListener('click', () => {
     if (!selected) return;
     sent = selected;
@@ -78,7 +88,7 @@ export function renderPick(v: RoomView): HTMLElement {
     const info = DICE[id];
     const owner = takenBy.get(id);
     const isMine = mine === id;
-    const open = owner === undefined && mine === undefined && !locked;
+    const open = (owner === undefined || isMine) && !locked && sent === null;
     const card = h(
       'button',
       {
@@ -100,10 +110,9 @@ export function renderPick(v: RoomView): HTMLElement {
       owner !== undefined ? h('span', { class: 'dice-owner' }, isMine ? t('pick.mine') : t('pick.taken', { name: nameOf(owner) })) : null,
     );
     card.addEventListener('click', () => {
-      selected = id;
-      for (const c of grid.children) c.classList.toggle('sel', c === card);
-      choose.disabled = false;
-      choose.firstElementChild!.textContent = chooseLabel();
+      selected = id === mine ? null : id;
+      for (const c of grid.children) c.classList.toggle('sel', c === card && selected !== null);
+      syncChoose();
       showDetail(id);
     });
     return card;

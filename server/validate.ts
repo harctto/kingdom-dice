@@ -45,6 +45,8 @@ function parseAction(a: unknown): GameActionMsg | null {
       return { t: a.t };
     case 'skipRail':
       return { t: 'skipRail' };
+    case 'pickCard':
+      return a.index === 0 || a.index === 1 ? { t: 'pickCard', index: a.index } : null;
     case 'ride':
       return SQUARE(a.to) ? { t: 'ride', to: a.to } : null;
     case 'bid':

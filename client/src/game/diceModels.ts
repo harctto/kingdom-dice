@@ -24,11 +24,12 @@ interface Look {
 const LOOKS: Record<DiceId | 'plain', Look> = {
   plain: { top: '#fff8e6', bottom: '#ead9b0', pip: ['#5a4630', '#1d130a'], one: ['#e0483a', '#8c1810'], rough: 0.32, metal: 0, clearcoat: 0.8, bevel: 0.2, env: 1 },
   golden: { top: '#fff0a0', bottom: '#d9a62e', pip: ['#6b4a12', '#2a1a05'], one: ['#c0301c', '#5c0a05'], rough: 0.25, metal: 0.85, clearcoat: 0.5, bevel: 0.2, env: 3 },
-  luckySeven: { top: '#c4f7cd', bottom: '#4cc06a', pip: ['#14502a', '#052a14'], one: ['#ffe27a', '#d19a1c'], rough: 0.22, metal: 0, clearcoat: 1, bevel: 0.3, env: 1.4 },
+  insurance: { top: '#fdf3df', bottom: '#d9c49a', pip: ['#7a1e1e', '#3a0a0a'], one: ['#2f6b3a', '#123a1a'], rough: 0.35, metal: 0, clearcoat: 0.6, bevel: 0.2, env: 1.2 },
   merchant: { top: '#e0ae70', bottom: '#9a6a38', pip: ['#3a2410', '#140a04'], one: ['#f2c14e', '#b8801a'], rough: 0.6, metal: 0, clearcoat: 0.2, bevel: 0.16, env: 1 },
   builder: { top: '#ffc84e', bottom: '#e08a14', pip: ['#2a2a2a', '#050505'], one: ['#d02a1a', '#7a0e06'], rough: 0.5, metal: 0.1, clearcoat: 0.4, bevel: 0.1, env: 1.2 },
   key: { top: '#f3f5f8', bottom: '#aeb6c2', pip: ['#2c3440', '#0e1218'], one: ['#d8a43a', '#7a5412'], rough: 0.28, metal: 0.8, clearcoat: 0.6, bevel: 0.14, env: 3 },
   tycoon: { top: '#3c3c4a', bottom: '#16161d', pip: ['#ffe08a', '#c9962a'], one: ['#ff5a4a', '#a01c10'], rough: 0.18, metal: 0.25, clearcoat: 1, bevel: 0.18, env: 2 },
+  oracle: { top: '#4a2f8c', bottom: '#1a0f3a', pip: ['#f5d98a', '#b98f2e'], one: ['#8fe6ff', '#2a8ab0'], rough: 0.15, metal: 0.1, clearcoat: 1, bevel: 0.22, env: 2 },
   twin: { top: '#e6d2ff', bottom: '#9a6fe0', pip: ['#3a1a6e', '#14072e'], one: ['#ff6ad5', '#a0207a'], rough: 0.25, metal: 0.05, clearcoat: 0.9, bevel: 0.22, env: 1.3 },
   loaded: { top: '#ff806e', bottom: '#b0281c', pip: ['#fff4e0', '#d8c8a8'], one: ['#fff4e0', '#d8c8a8'], rough: 0.5, metal: 0, clearcoat: 0.3, bevel: 0.07, env: 1 },
   shield: { top: '#94c4ff', bottom: '#3a72c4', pip: ['#10294f', '#050f22'], one: ['#f0c24e', '#a8761a'], rough: 0.3, metal: 0.6, clearcoat: 0.6, bevel: 0.14, env: 2.5 },

@@ -28,7 +28,7 @@ import {
   buyPrice,
   jailFine,
 } from './rules.ts';
-import { DICE, DICE_IDS, GOLDEN_BONUS, LUCKY_SEVEN_BONUS, THIEF_AMOUNT } from './dice.ts';
+import { DICE, DICE_IDS, GOLDEN_BONUS, INSURANCE_RENT, THIEF_AMOUNT } from './dice.ts';
 import type { Action, DeckName, DiceId, GameEvent, GameState, Rng } from './types.ts';
 
 // ---------- helpers ----------
@@ -1224,6 +1224,8 @@ describe('random play keeps the rules consistent', () => {
         return { t: 'roll', by };
       case 'fate':
         return { t: 'rollFate', by };
+      case 'oracle':
+        return { t: 'pickCard', by, index: rng.int(2) };
       case 'buy':
         return p.cash >= (SQUARES[s.phase.square]!.price as number) && rng.int(5) > 0 ? { t: 'buy', by } : { t: 'decline', by };
       case 'auction':
@@ -1439,10 +1441,10 @@ describe('dice: passive abilities', () => {
     assert.equal(g.players.find((p) => p.id === 0)!.dice, 'golden');
     assert.equal(g.players.find((p) => p.id === 1)!.dice, 'swap');
   });
-  it('the 12 dice are all defined, 6 passive and 6 active', () => {
-    assert.equal(DICE_IDS.length, 12);
-    assert.equal(new Set(DICE_IDS).size, 12);
-    assert.equal(DICE_IDS.filter((d) => DICE[d].kind === 'passive').length, 6);
+  it('the 13 dice are all defined, 7 passive and 6 active', () => {
+    assert.equal(DICE_IDS.length, 13);
+    assert.equal(new Set(DICE_IDS).size, 13);
+    assert.equal(DICE_IDS.filter((d) => DICE[d].kind === 'passive').length, 7);
     for (const d of DICE_IDS) if (DICE[d].kind === 'active') assert.ok(DICE[d].cooldown > 0 && DICE[d].phases.length > 0, d);
   });
   it('golden adds a bonus to the Go salary (and festival only doubles the base)', () => {
@@ -1456,18 +1458,26 @@ describe('dice: passive abilities', () => {
     at(f, 0, 38);
     assert.equal(player(roll(f, 1, 2).state, 0).cash, 1500 + GO_SALARY * 2 + GOLDEN_BONUS);
   });
-  it('luckySeven pays a bonus on a total of 7 only', () => {
+  it('insurance pays 25% less rent (after tycoon), with a perk event for the saving', () => {
     const s = setup(3);
-    give(s, 0, 'luckySeven');
-    at(s, 0, 1); // 1 + 7 = ช่อง 8 (ที่ว่าง) ไม่ใช่ช่องไพ่
+    own(s, 1, 8);
+    s.props[8]!.houses = 3;
+    give(s, 0, 'insurance');
+    give(s, 1, 'tycoon');
+    at(s, 0, 1);
+    const full = rentFor(s, 8, 7);
     const r = rollRaw(s, 3, 4);
-    assert.equal(player(r.state, 0).cash, 1500 + LUCKY_SEVEN_BONUS);
-    assert.ok(r.events.some((e) => e.t === 'perk' && e.dice === 'luckySeven' && e.amount === LUCKY_SEVEN_BONUS));
-    assert.equal(player(rollRaw(s, 2, 3).state, 0).cash, 1500);
+    const ph = r.state.phase;
+    assert.equal(ph.t, 'rent');
+    const paid = Math.round(full * INSURANCE_RENT);
+    assert.equal(ph.t === 'rent' && ph.amount, paid);
+    assert.ok(r.events.some((e) => e.t === 'perk' && e.dice === 'insurance' && e.amount === full - paid));
     const other = setup(3);
-    give(other, 1, 'luckySeven');
+    own(other, 1, 8);
+    give(other, 1, 'insurance');
     at(other, 0, 1);
-    assert.equal(player(rollRaw(other, 3, 4).state, 0).cash, 1500, 'only the owner is paid');
+    const p2 = rollRaw(other, 3, 4).state.phase;
+    assert.equal(p2.t === 'rent' && p2.amount, rentFor(other, 8, 7), 'only the payer is insured');
   });
   it('merchant buys unowned squares 15% cheaper, auctions are not discounted', () => {
     const s = setup(3);
@@ -1524,6 +1534,44 @@ describe('dice: passive abilities', () => {
     s.event = { id: 'boom', until: 9 };
     assert.equal(rentFor(s, 3, 0), Math.round(Math.round(base * 1.5) * 1.2));
     assert.equal(rentFor({ ...s, event: null }, 3, 0) > base, true);
+  });
+  it('oracle sees the top two cards and picks one; the other goes to the bottom', () => {
+    const s = setup(3);
+    give(s, 0, 'oracle');
+    const collect = cardId('chance', 'collect', (e) => e.amount === 150);
+    const jail = cardId('chance', 'jail');
+    top(s, 'chance', collect);
+    top(s, 'chance', jail); // [jail, collect, ...]
+    at(s, 0, 2); // 2 + 5 = ช่อง 7 (Chance)
+    const r = rollRaw(s, 2, 3);
+    assert.deepEqual(r.state.phase, { t: 'oracle', deck: 'chance', cards: [jail, collect] });
+    assert.equal(r.state.chance[0], jail, 'deck untouched until the pick');
+    reject(r.state, { t: 'pickCard', by: 0, index: 2 }, /Pick one/);
+    reject(r.state, { t: 'pickCard', by: 1, index: 0 }, /turn/i);
+    reject(r.state, { t: 'roll', by: 0 }, /.+/);
+    const p = act(r.state, { t: 'pickCard', by: 0, index: 1 });
+    assert.equal(player(p.state, 0).cash, 1650);
+    assert.equal(player(p.state, 0).inJail, false);
+    assert.ok(p.events.some((e) => e.t === 'card' && e.id === collect));
+    assert.deepEqual(p.state.chance.slice(-2), [jail, collect]);
+    assert.equal(p.state.chance.length, 20);
+    assert.equal(p.state.phase.t, 'end');
+  });
+  it('oracle keeping the jail card removes it from the deck; no pick for other players', () => {
+    const s = setup(3);
+    give(s, 0, 'oracle');
+    const jc = cardId('chest', 'jailCard');
+    top(s, 'chest', jc);
+    at(s, 0, 0); // 0 + 2 = ช่อง 2 (Chest)
+    const r = rollRaw(s, 1, 1);
+    assert.equal(r.state.phase.t, 'oracle');
+    const p = act(r.state, { t: 'pickCard', by: 0, index: 0 });
+    assert.deepEqual(player(p.state, 0).jailCards, ['chest']);
+    assert.equal(p.state.chest.length, 19);
+    assert.equal(p.state.chest.includes(jc), false);
+    const plain = setup(3);
+    at(plain, 0, 0);
+    assert.notEqual(rollRaw(plain, 1, 1).state.phase.t, 'oracle');
   });
 });
 

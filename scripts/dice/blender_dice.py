@@ -1,4 +1,4 @@
-"""ประกอบลูกเต๋า 12 แบบใน Blender จาก texture ของ gen_textures.py แล้วเรนเดอร์รูป + export GLB
+"""ประกอบลูกเต๋า 13 แบบใน Blender จาก texture ของ gen_textures.py แล้วเรนเดอร์รูป + export GLB
 
 ใช้ผ่าน Blender MCP (exec ไฟล์นี้แล้วเรียกฟังก์ชัน) หรือ CLI:
     blender -b -P scripts/dice/blender_dice.py -- <tex_dir> <render_dir> <glb_dir>
@@ -14,16 +14,17 @@ import sys
 import bpy
 from mathutils import Vector
 
-DICE = ['golden', 'luckySeven', 'merchant', 'builder', 'key', 'tycoon', 'twin', 'loaded', 'shield', 'thief', 'frost', 'swap']
+DICE = ['golden', 'insurance', 'merchant', 'builder', 'key', 'tycoon', 'oracle', 'twin', 'loaded', 'shield', 'thief', 'frost', 'swap']
 
 # วัสดุเพิ่มเติมต่อแบบ: emission = ความแรงแสงจาก _emit, coat = เคลือบเงา, trans = ความใส
 MAT = {
     'golden': {'emission': 1.6, 'coat': 0.2},
-    'luckySeven': {'emission': 0.0, 'coat': 0.7},
+    'insurance': {'emission': 0.0, 'coat': 0.7},
     'merchant': {'emission': 0.0, 'coat': 0.0},
     'builder': {'emission': 0.0, 'coat': 0.25},
     'key': {'emission': 0.0, 'coat': 0.1},
     'tycoon': {'emission': 0.0, 'coat': 1.0},
+    'oracle': {'emission': 1.4, 'coat': 0.9},
     'twin': {'emission': 2.0, 'coat': 0.6},
     'loaded': {'emission': 1.0, 'coat': 0.0},
     'shield': {'emission': 1.5, 'coat': 0.7},
@@ -196,7 +197,7 @@ def build_all(tex_dir):
     for i, die in enumerate(DICE):
         ob = build_mesh(f'Die_{die}')
         ob.data.materials.append(build_material(die, tex_dir))
-        ob.location = ((i % 4) * SPACING, -(i // 4) * SPACING, 0)
+        ob.location = ((i % 5) * SPACING, -(i // 5) * SPACING, 0)
     return rig
 
 

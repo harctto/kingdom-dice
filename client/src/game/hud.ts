@@ -6,7 +6,7 @@ import type { EmoteId } from '../../../shared/emotes.ts';
 import type { DiceId, EventId, GameState, TradeSide } from '../../../shared/types.ts';
 import { h, toast } from '../dom.ts';
 import { sfx } from '../audio.ts';
-import { LANGS, getLang, onLang, setLang, sqName, t } from '../i18n.ts';
+import { LANGS, cardText, getLang, onLang, setLang, sqName, t } from '../i18n.ts';
 import { camFollow } from './camSetting.ts';
 import { DICE_EMOJI, diceImage } from './diceUi.ts';
 import { EmotePicker } from './emotes.ts';
@@ -32,7 +32,7 @@ export interface HudOptions {
 
 const money = (n: number) => `$${n}`;
 
-const HIDE_DOCK = new Set(['ride', 'skipRail', 'rollFate', 'roll', 'payJail', 'useJailCard', 'buy', 'decline', 'auction', 'bid', 'pass', 'payRent', 'payDebt', 'endTurn', 'bankrupt', 'acceptTrade', 'rejectTrade', 'cancelTrade', 'useSkill']);
+const HIDE_DOCK = new Set(['ride', 'skipRail', 'rollFate', 'pickCard', 'roll', 'payJail', 'useJailCard', 'buy', 'decline', 'auction', 'bid', 'pass', 'payRent', 'payDebt', 'endTurn', 'bankrupt', 'acceptTrade', 'rejectTrade', 'cancelTrade', 'useSkill']);
 
 /** ไอคอนสกิล (ปุ่มในแผงล่าง) และอีโมจิประจำอีเวนต์/สกิล (ป้ายบนแบนเนอร์ / ชิปอีเวนต์) */
 const DICE_ICON: Partial<Record<DiceId, IconName>> = { twin: 'dice', loaded: 'dice', shield: 'shield', thief: 'bag', frost: 'chain', swap: 'swap' };
@@ -534,6 +534,17 @@ export class Hud {
         kids.push(h('div', { class: 'dock-note bad' }, t('hud.fateAsk', { min: FATE_SURVIVE_MIN, reward: money(FATE_REWARD) })));
         kids.push(this.plank(t('hud.fateRoll'), () => this.act({ t: 'rollFate' }), { seal: true, big: true, icon: 'dice' }));
         break;
+      case 'oracle': {
+        // เต๋านักพยากรณ์: เห็นไพ่ 2 ใบ กดเลือกใบที่จะใช้
+        const deck = ph.deck;
+        kids.push(h('div', { class: 'dock-note' }, t('hud.oracleAsk')));
+        ph.cards.forEach((id, index) => {
+          const b = h('button', { type: 'button', class: `oracle-card card-face ${deck}` }, h('strong', {}, deck === 'chance' ? t('card.chance') : t('card.chest')), h('p', {}, cardText(deck, id)));
+          b.addEventListener('click', () => this.act({ t: 'pickCard', index }));
+          kids.push(b);
+        });
+        break;
+      }
       case 'rail': {
         // ลงทางรถไฟของตัวเองและมีทางรถไฟอื่นของเรา: เลือกนั่งไปอีกที่ หรืออยู่ที่เดิม
         kids.push(h('div', { class: 'dock-note' }, t('hud.railAsk')));
@@ -548,7 +559,8 @@ export class Hud {
           if (cur.jailCards.length) kids.push(this.plank(t('hud.useCard'), () => this.act({ t: 'useJailCard' }), { variant: 'scroll' }));
         }
         kids.push(this.plank(t('hud.roll'), () => this.act({ t: 'roll' }), { seal: true, big: true, icon: 'dice' }));
-        if (this.autoRoll && !cur.inJail) this.scheduleAutoRoll(s);
+        // ทอยได้ดับเบิลแล้วลงช่องที่อัพเกรดได้: ไม่ทอยอัตโนมัติ รอให้ผู้เล่นเลือกอัพเกรดหรือกดทอยเอง (เหมือนตาปกติ)
+        if (this.autoRoll && !cur.inJail && !this.canUpgradeNow(s, cur)) this.scheduleAutoRoll(s);
         kids.push(this.upgradeBtn(s, cur));
         kids.push(this.skillBtn(s));
         kids.push(this.plank(t('hud.properties'), () => this.open({ t: 'props', who: me }), { variant: 'scroll' }), this.plank(t('hud.trade'), () => this.open({ t: 'trade' }), { variant: 'iron', icon: 'swap' }));
@@ -736,6 +748,14 @@ export class Hud {
     return anywhere ? this.plank(t('hud.upgradeAny'), () => this.open({ t: 'props', who: cur.id }), { variant: 'shield', icon: 'coin' }) : null;
   }
 
+  /** อัพเกรดได้จริงตอนนี้ไหม (ช่องที่เพิ่งเดินลง หรือลง Go พอดีแล้วมีช่องของเราที่อัพเกรดได้) — ใช้กันทอยอัตโนมัติข้ามจังหวะอัพเกรด */
+  private canUpgradeNow(s: GameState, cur: GameState['players'][number]): boolean {
+    if (!s.moved) return false;
+    const i = cur.pos;
+    if (s.props[i]!.owner === cur.id) return buildBlocker(s, cur.id, i) === null;
+    return i === 0 && s.props.some((pr, k) => pr.owner === cur.id && buildBlocker(s, cur.id, k) === null);
+  }
+
   /** ทอยอัตโนมัติ (ผู้เล่นเปิดไว้): รอแอนิเมชันจบ + หน่วงสั้น ๆ แล้วทอยครั้งเดียวต่อรอบทอย */
   private scheduleAutoRoll(s: GameState): void {
     const key = `${s.turn}:${s.doubles}`;
@@ -746,6 +766,8 @@ export class Hud {
       const cur = this.state;
       if (!this.autoRoll || !cur || cur.phase.t !== 'roll' || cur.trade || `${cur.turn}:${cur.doubles}` !== key) return;
       if (this.panel.t !== 'none') return;
+      const p = cur.players.find((x) => x.id === cur.current);
+      if (p && this.canUpgradeNow(cur, p)) return;
       this.act({ t: 'roll' });
     }, 900);
   }

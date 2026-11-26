@@ -1,9 +1,9 @@
-"""สร้าง texture ของลูกเต๋า 12 แบบ (atlas 3x2: ช่องที่ v = แต้ม v, คอลัมน์ (v-1)%3 แถว (v-1)//3)
+"""สร้าง texture ของลูกเต๋า 13 แบบ (atlas 3x2: ช่องที่ v = แต้ม v, คอลัมน์ (v-1)%3 แถว (v-1)//3)
 
 ใช้ Python ระบบ (numpy + Pillow + opencv). ผลลัพธ์ต่อ id: <id>_color.png (sRGB), _rough.png, _metal.png,
 _normal.png (OpenGL), _emit.png แล้ว scripts/dice/blender_dice.py เอาไปประกอบโมเดล + เรนเดอร์
 
-    python scripts/dice/gen_textures.py <out_dir> [face_px]
+    python scripts/dice/gen_textures.py <out_dir> [face_px] [id,id,...]
 """
 import math
 import os
@@ -167,6 +167,41 @@ def icon_swap():
     return finish(im)
 
 
+def icon_umbrella():
+    """insurance: ร่มกาง (หลังคาโค้ง 4 ลอน + ด้ามงอ)"""
+    im, d = canvas()
+    W = F * SS
+    d.pieslice([*P(0.17, 0.22), *P(0.83, 0.74)], 180, 360, fill=255)  # หลังคาครึ่งวง
+    for k in range(4):  # ลอนใต้หลังคา
+        x0 = 0.17 + k * 0.165
+        d.ellipse([*P(x0, 0.43), *P(x0 + 0.165, 0.53)], fill=0)
+    d.rectangle([*P(0.17, 0.48), *P(0.83, 0.53)], fill=0)
+    d.rounded_rectangle([*P(0.478, 0.18), *P(0.522, 0.24)], radius=0.01 * W, fill=255)  # ยอด
+    d.rectangle([*P(0.478, 0.45), *P(0.522, 0.74)], fill=255)  # ก้าน
+    d.arc([*P(0.36, 0.66), *P(0.522, 0.82)], 0, 180, fill=255, width=int(0.044 * W))  # ด้ามงอ
+    return finish(im)
+
+
+def icon_eye():
+    """oracle: ดวงตา คืน (ตา, ม่านตา) แยกกันให้ม่านตาเรืองแสงได้"""
+    im, d = canvas()
+    W = F * SS
+    top = [P(0.12 + 0.76 * k / 24, 0.5 - 0.22 * math.sin(math.pi * k / 24)) for k in range(25)]
+    bot = [P(0.88 - 0.76 * k / 24, 0.5 + 0.22 * math.sin(math.pi * k / 24)) for k in range(25)]
+    d.polygon(top + bot, fill=255)
+    d.ellipse([*P(0.33, 0.33), *P(0.67, 0.67)], fill=0)  # ช่องม่านตา
+    d.ellipse([*P(0.36, 0.36), *P(0.64, 0.64)], fill=255)  # วงแหวนรอบม่านตา
+    d.ellipse([*P(0.40, 0.40), *P(0.60, 0.60)], fill=0)
+    for k in range(7):  # รัศมีเหนือดวงตา
+        a = math.radians(200 + k * 23.3)
+        d.line([P(0.5 + 0.31 * math.cos(a), 0.42 + 0.31 * math.sin(a)), P(0.5 + 0.41 * math.cos(a), 0.42 + 0.41 * math.sin(a))], fill=255, width=int(0.03 * W))
+    eye = finish(im)
+    im2, d2 = canvas()
+    d2.ellipse([*P(0.40, 0.40), *P(0.60, 0.60)], fill=255)
+    d2.ellipse([*P(0.465, 0.465), *P(0.535, 0.535)], fill=0)  # รูม่านตา
+    return eye, finish(im2)
+
+
 # ---------- ผิว + แต้ม ----------
 SPOTS = {
     1: [(0.5, 0.5)],
@@ -209,7 +244,7 @@ ICON_CACHE: dict = {}
 
 def icon(name):
     if name not in ICON_CACHE:
-        ICON_CACHE[name] = {'key': icon_key, 'hammer': icon_hammer, 'shield': icon_shield, 'mask': icon_mask, 'pouch': icon_pouch, 'swap': icon_swap}[name]()
+        ICON_CACHE[name] = {'umbrella': icon_umbrella, 'eye': icon_eye, 'key': icon_key, 'hammer': icon_hammer, 'shield': icon_shield, 'mask': icon_mask, 'pouch': icon_pouch, 'swap': icon_swap}[name]()
     return ICON_CACHE[name]
 
 
@@ -239,11 +274,39 @@ def face(die: str, v: int):
         metal[:] = 1
         emit += glit[..., None] * hexc('#ffe9a0') * 0.6
         pipc = hexc('#5c3a08')
-    elif die == 'luckySeven':
-        n = fbm(3, 4, s)
-        col = lerp(hexc('#9fdcc4'), hexc('#c8f1df'), n)
-        rough[:] = 0.28
-        pipc = hexc('#2f4b45')
+    elif die == 'insurance':
+        # งาช้างเคลือบเงา ลายเยื่อกระดาษสัญญาจาง ๆ + เส้นกรอบทองรอบหน้า, แต้มแดงเข้มแบบตราประทับ, หน้า 1 = ร่ม
+        n = fbm(4, 5, s)
+        fib = cv2.GaussianBlur(np.random.default_rng(s).random((F, F)).astype(np.float32), (0, 0), sigmaX=0.6, sigmaY=6)
+        col = lerp(hexc('#e9dcbc'), hexc('#fbf4e2'), np.clip(n * 1.2 - 0.1, 0, 1))
+        col = col * (0.96 + fib[..., None] * 0.06)
+        edge = np.maximum(np.abs(xx - 0.5), np.abs(yy - 0.5))
+        line = np.clip(1 - np.abs(edge - 0.43) * F / 3.0, 0, 1)
+        col = lerp(col, hexc('#b8862a'), line * 0.9)
+        metal = np.maximum(metal, line)
+        rough[:] = 0.32 - line * 0.1
+        height += line * 0.15
+        pipc = hexc('#8a1c1c')
+        if v == 1:
+            icon_m, ink = icon('umbrella'), hexc('#a32020')
+    elif die == 'oracle':
+        # ม่วงคราม ลายเนบิวลา + ดาวระยิบ, แต้มทองโลหะ, หน้า 1 = ดวงตาทองม่านตาเรืองฟ้า
+        n = fbm(3, 5, s)
+        neb = fbm(5, 5, s + 11)
+        col = lerp(hexc('#1c1142'), hexc('#3d2580'), n)
+        col = lerp(col, hexc('#7a3fb8'), np.clip((neb - 0.55) * 3, 0, 1) * 0.6)
+        col = lerp(col, hexc('#2a6aa8'), np.clip((0.42 - neb) * 3, 0, 1) * 0.45)
+        st = sparkles(420, s, 0.7)
+        col = np.clip(col + st[..., None] * 0.8, 0, 1)
+        emit += st[..., None] * hexc('#fff3c8') * 0.9
+        rough[:] = 0.16
+        pipc = hexc('#e8c25a')
+        pip_depth = 0.35
+        if v == 1:
+            eye, iris = icon('eye')
+            icon_m, ink = eye, hexc('#f0cd6a')
+            col = lerp(col, hexc('#6fe6ff'), iris)
+            emit += iris[..., None] * hexc('#5fdcff') * 1.2
     elif die == 'merchant':
         n = fbm(5, 6, s)
         speck = (np.random.default_rng(s).random((F, F)) > 0.985).astype(np.float32)
@@ -352,10 +415,13 @@ def face(die: str, v: int):
             emit += icon_m[..., None] * hexc('#5a2f9a') * 0.35
         if die == 'swap':
             emit += icon_m[..., None] * hexc('#3fe0cc') * 0.25
+        if die == 'oracle':
+            metal = lerp(metal, np.ones_like(metal), icon_m)
+            emit += icon_m[..., None] * hexc('#f5c860') * 0.25
     else:
         col = lerp(col, pipc, pm)
         height += ph * pip_depth
-        if die == 'tycoon':
+        if die in ('tycoon', 'oracle'):
             metal = lerp(metal, np.ones_like(metal), pm)
             rough = lerp(rough, np.full_like(rough, 0.28), pm)
         else:
@@ -366,7 +432,9 @@ def face(die: str, v: int):
     return {'color': col, 'rough': rough, 'metal': metal, 'height': height, 'emit': emit}
 
 
-DICE = ['golden', 'luckySeven', 'merchant', 'builder', 'key', 'tycoon', 'twin', 'loaded', 'shield', 'thief', 'frost', 'swap']
+DICE = ['golden', 'insurance', 'merchant', 'builder', 'key', 'tycoon', 'oracle', 'twin', 'loaded', 'shield', 'thief', 'frost', 'swap']
+if len(sys.argv) > 3:
+    DICE = sys.argv[3].split(',')  # สร้างเฉพาะบางแบบ
 
 
 def save(arr, path, gray=False):

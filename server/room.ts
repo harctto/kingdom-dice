@@ -9,6 +9,7 @@ import {
   MAX_PLAYERS,
   MIN_PLAYERS,
   PICK_REVEAL_MS,
+  PICK_ALL_SEC,
   PICK_SEC,
   RECONNECT_GRACE_SEC,
   TURN_SEC,
@@ -349,15 +350,18 @@ export class Room {
     this.broadcast();
   }
 
-  /** เลือกลูกเต๋า: เลือกก่อนได้ก่อน เปลี่ยนไม่ได้ ซ้ำกับคนอื่นไม่ได้. ทุกคนจริงที่ยังต่ออยู่เลือกครบ = ล็อกทันที */
+  /** เลือกลูกเต๋า: เลือกก่อนได้ก่อน ซ้ำกับคนอื่นไม่ได้ เปลี่ยนใจได้จนกว่าจะล็อก (ลูกเดิมกลับไปให้คนอื่นเลือกได้).
+   *  ทุกคนจริงที่ยังต่ออยู่เลือกครบ = ลดเวลาที่เหลือเป็น PICK_ALL_SEC (ยังเปลี่ยนได้) แล้วล็อกใน tick */
   pickDice(seat: Seat, dice: DiceId): string | null {
     const pk = this.pick;
     if (this.state !== 'playing' || !pk || pk.locked) return 'Not picking now';
-    if (pk.picks.has(seat.id)) return 'You already picked';
+    if (pk.picks.get(seat.id) === dice) return null;
     if ([...pk.picks.values()].includes(dice)) return 'Dice already taken';
     pk.picks.set(seat.id, dice);
-    if (this.humans().filter((s) => s.conn !== null).every((s) => pk.picks.has(s.id))) this.lockPicks();
-    else this.broadcast();
+    if (this.humans().filter((s) => s.conn !== null).every((s) => pk.picks.has(s.id))) {
+      pk.endsAt = Math.min(pk.endsAt, this.clock() + PICK_ALL_SEC * 1000);
+    }
+    this.broadcast();
     return null;
   }
 

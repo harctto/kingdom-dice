@@ -1,9 +1,10 @@
 // บอท: เล่นแทนที่นั่งบอท (dev), คนที่ออกกลางเกม หรือคนที่ AFK. ฟังก์ชันบริสุทธิ์ (state → action) + หน่วยความจำเล็ก ๆ ต่อห้อง
-import { groupSquares, square } from '../shared/board.ts';
+import { JAIL_POS, groupSquares, square } from '../shared/board.ts';
+import { cardOf } from '../shared/cards.ts';
 import { THIEF_AMOUNT } from '../shared/dice.ts';
 import { BOARD_SIZE } from '../shared/board.ts';
 import { GO_SALARY, buildBlocker, buildCost, buyPrice, buyoutPrice, jailFine, netWorth, railTargets, rentFor, skillBlocker, skillTargets, unmortgageCost } from '../shared/rules.ts';
-import type { Action, GameState, Trade, TradeSide } from '../shared/types.ts';
+import type { Action, DeckName, GameState, Trade, TradeSide } from '../shared/types.ts';
 
 const RESERVE_BUY = 100; // เงินสำรองหลังซื้อ
 const RESERVE_BUILD = 150;
@@ -183,6 +184,38 @@ function proposeBuyout(s: GameState, by: number, cash: number, mem: BotMemory): 
   return { t: 'propose', by, to: owner, give: { cash: amount, props: [], jailCards: 0 }, get: { cash: 0, props: [i], jailCards: 0 } };
 }
 
+/** คะแนนคร่าว ๆ ของไพ่ (oracle เลือกใบที่คะแนนสูงกว่า): เงินเข้า/ออกตรง ๆ, ย้ายไปช่องไหน = landScore + เงินเดือน Go */
+function cardScore(s: GameState, by: number, deck: DeckName, id: number, cash: number): number {
+  const e = cardOf(deck, id).effect;
+  const me = s.players.find((p) => p.id === by)!;
+  const others = s.players.filter((p) => !p.bankrupt && p.id !== by);
+  const goTo = (to: number, passGo: boolean) => landScore(s, by, to, cash) + (passGo && to < me.pos ? GO_SALARY : 0);
+  switch (e.k) {
+    case 'collect':
+      return e.amount;
+    case 'pay':
+      return -e.amount;
+    case 'collectEach':
+      return others.reduce((sum, o) => sum + Math.min(o.cash, e.amount), 0);
+    case 'payEach':
+      return -e.amount * others.length;
+    case 'repairs':
+      return -s.props.reduce((sum, pr) => sum + (pr.owner === by ? (pr.houses === 5 ? e.hotel : pr.houses * e.house) : 0), 0);
+    case 'jail':
+      return me.pos === JAIL_POS ? -100 : -150;
+    case 'jailCard':
+      return 50;
+    case 'advance':
+      return e.to === 0 ? GO_SALARY + 40 : goTo(e.to, true);
+    case 'back':
+      return goTo((me.pos - e.steps + BOARD_SIZE) % BOARD_SIZE, false);
+    case 'nearest':
+      return -40; // ไปช่องที่มักเป็นของคนอื่นและเสียค่าเช่าแพงขึ้น
+    default:
+      return 0;
+  }
+}
+
 /** useSkills=false: คนจริงที่หมดเวลา (AFK) บอทเล่นแทนได้ แต่ห้ามเผาความสามารถที่ผู้เล่นเก็บไว้ */
 export function chooseAction(s: GameState, by: number, mem: BotMemory = newBotMemory(), useSkills = true): Action {
   const p = s.players.find((x) => x.id === by);
@@ -231,6 +264,12 @@ export function chooseAction(s: GameState, by: number, mem: BotMemory = newBotMe
 
     case 'fate':
       return { t: 'rollFate', by };
+
+    case 'oracle': {
+      const { deck, cards } = s.phase;
+      const [a, b] = cards.map((id) => cardScore(s, by, deck, id, p.cash));
+      return { t: 'pickCard', by, index: (b as number) > (a as number) ? 1 : 0 };
+    }
 
     case 'rent':
       // AFK (คนจริง) จ่ายค่าเช่าเฉย ๆ ไม่ใช้สกิล/ไม่เสนอซื้อแทนเจ้าของ
