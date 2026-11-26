@@ -29,7 +29,7 @@ import {
   buyPrice,
   jailFine,
 } from './rules.ts';
-import { BLOCKADE_ROUNDS, DICE, DICE_IDS, GOLDEN_BONUS, HIDDEN_COOLDOWN, INSURANCE_RENT, THIEF_AMOUNT, TRAP_AMOUNT } from './dice.ts';
+import { BLOCKADE_ROUNDS, DICE, DICE_IDS, GOLDEN_BONUS, HIDDEN_COOLDOWN, INSURANCE_RENT, THIEF_AMOUNT, TRAP_AMOUNT, TRAP_MOVE_COOLDOWN } from './dice.ts';
 import type { Action, DeckName, DiceId, GameEvent, GameState, Rng } from './types.ts';
 
 // ---------- helpers ----------
@@ -984,15 +984,14 @@ describe('buildings', () => {
     assert.equal(r.houseSupply, 28);
     reject(r, { t: 'build', by: 0, square: 1 }, /hotel/);
   });
-  it('respects the bank supply', () => {
+  it('the bank never runs out of houses or hotels', () => {
     const s = brown();
     s.houseSupply = 0;
-    reject(s, { t: 'build', by: 0, square: 1 }, /No houses left/);
-    s.houseSupply = 24;
+    assert.equal(act(s, { t: 'build', by: 0, square: 1 }).state.props[1]!.houses, 1);
     s.props[1]!.houses = 4;
     s.props[3]!.houses = 4;
     s.hotelSupply = 0;
-    reject(s, { t: 'build', by: 0, square: 1 }, /No hotels left/);
+    assert.equal(act(s, { t: 'build', by: 0, square: 1 }).state.props[1]!.houses, 5);
   });
   it('cannot build when a property of the group is mortgaged or cash is short', () => {
     const s = brown();
@@ -1912,13 +1911,23 @@ describe('trap die', () => {
       reject(s, { t: 'useSkill', by: 0, target: bad }, /valid target/);
     }
   });
-  it('only one trap at a time even after the cooldown', () => {
+  it('a set trap cannot move before the full cooldown ends', () => {
+    const s = trapped(7);
+    player(s, 0).cooldown = 1;
+    s.current = 0;
+    s.phase = { t: 'roll' };
+    reject(s, { t: 'useSkill', by: 0, target: 8 }, /recharging/);
+  });
+  it('after the cooldown a set trap moves (still one trap) with a short cooldown', () => {
     const s = trapped(7);
     player(s, 0).cooldown = 0;
     s.current = 0;
     s.phase = { t: 'roll' };
-    assert.equal(skillBlocker(s, 0), 'Your trap is still set');
-    reject(s, { t: 'useSkill', by: 0, target: 8 }, /trap is still set/);
+    assert.ok(!skillTargets(s, 0).includes(7), 'cannot move onto the same square');
+    const r = act(s, { t: 'useSkill', by: 0, target: 8 });
+    assert.deepEqual(r.state.trap, { square: 8, owner: 0 });
+    assert.equal(player(r.state, 0).cooldown, TRAP_MOVE_COOLDOWN);
+    assert.deepEqual(eventsFor(1, r.events), []);
   });
   it('a rival landing on the trap pays 150 to the owner and the trap is gone', () => {
     const s = trapped(7); // Chance: ไม่ต้องซื้อ/จ่ายค่าเช่า

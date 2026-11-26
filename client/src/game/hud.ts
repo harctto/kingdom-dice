@@ -773,7 +773,7 @@ export class Hud {
       if (why === null) return this.plank(t('hud.upgrade', { amt: money(buildCost(s, cur.id, i)) }), () => this.act({ t: 'build', square: i }), { variant: 'shield', icon: 'coin' });
       // ช่องของเราแต่ติดเงื่อนไข (จำนอง/เงินไม่พอ/ไม่เท่ากัน/โรงแรม/บ้านหมด): โชว์ปุ่มกดไม่ได้พร้อมเหตุผล ไม่ให้ปุ่มหายเงียบ ๆ
       // (once = เพิ่งอัพเกรดไปแล้ว, set/land/color = ไม่เข้าข่าย → ไม่โชว์)
-      if (why === 'mortgaged' || why === 'even' || why === 'cash' || why === 'hotel' || why === 'supply') {
+      if (why === 'mortgaged' || why === 'even' || why === 'cash' || why === 'hotel') {
         return h('div', { class: 'upg-blocked' }, this.plank(t('hud.upgrade', { amt: money(buildCost(s, cur.id, i)) }), () => {}, { variant: 'shield', icon: 'coin', disabled: true }), h('div', { class: 'dock-note bad' }, t(`props.why.${why}`)));
       }
     }

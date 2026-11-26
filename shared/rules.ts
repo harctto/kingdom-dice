@@ -3,7 +3,7 @@
 
 import { BOARD_SIZE, GO_TO_JAIL_POS, JAIL_POS, RAILROADS, SQUARES, UTILITIES, groupSquares, isOwnable, square } from './board.ts';
 import { CHANCE, CHEST, DOOM, DOOM_ID, DOOM_ODDS, cardOf, deckCards } from './cards.ts';
-import { BLOCKADE_ROUNDS, BUILDER_DISCOUNT, DICE, GOLDEN_BONUS, HIDDEN_COOLDOWN, INSURANCE_RENT, MERCHANT_DISCOUNT, THIEF_AMOUNT, TRAP_AMOUNT, TRAP_FORBIDDEN, TYCOON_RENT, round5, type DiceInfo } from './dice.ts';
+import { BLOCKADE_ROUNDS, BUILDER_DISCOUNT, DICE, GOLDEN_BONUS, HIDDEN_COOLDOWN, INSURANCE_RENT, MERCHANT_DISCOUNT, THIEF_AMOUNT, TRAP_AMOUNT, TRAP_FORBIDDEN, TRAP_MOVE_COOLDOWN, TYCOON_RENT, round5, type DiceInfo } from './dice.ts';
 import type {
   Action,
   ApplyResult,
@@ -833,7 +833,8 @@ export function skillTargets(s: GameState, id: number): number[] {
     case 'blockade':
       return s.props.flatMap((pr, i) => (pr.owner !== null && pr.owner !== id && !pr.mortgaged && !P(s, pr.owner).bankrupt ? [i] : []));
     case 'trap':
-      return Array.from({ length: BOARD_SIZE }, (_, i) => i).filter((i) => !TRAP_FORBIDDEN.includes(i));
+      // วางอยู่แล้ว = ย้าย: ช่องเดิมไม่นับเป็นเป้าหมาย
+      return Array.from({ length: BOARD_SIZE }, (_, i) => i).filter((i) => !TRAP_FORBIDDEN.includes(i) && !(s.trap?.owner === id && s.trap.square === i));
     case 'thief':
       return others.filter((o) => o.cash > 0).map((o) => o.id);
     case 'frost':
@@ -854,7 +855,6 @@ export function skillBlocker(s: GameState, id: number): string | null {
   if (s.phase.t === 'over' || s.trade) return 'Not allowed now';
   if (s.current !== id) return 'Not your turn';
   if (p.cooldown > 0) return 'Ability is recharging';
-  if (p.dice === 'trap' && s.trap?.owner === id) return 'Your trap is still set';
   if (!d.phases.includes(s.phase.t)) return `Not allowed now (${s.phase.t})`;
   if ((d.arg === 'player' || d.arg === 'square') && skillTargets(s, id).length === 0) return 'No valid target';
   return null;
@@ -912,6 +912,8 @@ function useSkill(s: GameState, ev: GameEvent[], rng: Rng, p: PlayerState, targe
       return;
     case 'trap':
       // ลับ: event นี้ถูกกรองออกจากทุกคนยกเว้นเจ้าของ (eventsFor)
+      // วางอยู่แล้ว = ย้ายกับดักเดิม (ยังมีได้ทีละอัน) คูลดาวน์สั้นกว่า
+      if (s.trap?.owner === p.id) p.cooldown = TRAP_MOVE_COOLDOWN;
       s.trap = { square: target as number, owner: p.id };
       ev.push({ t: 'skill', player: p.id, dice, target: target as number });
       return;
@@ -1060,7 +1062,7 @@ function ownGroup(s: GameState, id: number, i: number): number[] {
   return groupSquares(square(i).group as NonNullable<ReturnType<typeof square>['group']>).filter((g) => prop(s, g).owner === id);
 }
 
-export type BuildBlocker = 'color' | 'set' | 'land' | 'once' | 'mortgaged' | 'hotel' | 'even' | 'cash' | 'supply';
+export type BuildBlocker = 'color' | 'set' | 'land' | 'once' | 'mortgaged' | 'hotel' | 'even' | 'cash';
 const BUILD_MSG: Record<BuildBlocker, string> = {
   color: 'You can only build on colored properties',
   land: 'Land on a property first: you cannot upgrade at the start of your turn',
@@ -1070,7 +1072,6 @@ const BUILD_MSG: Record<BuildBlocker, string> = {
   hotel: 'Already has a hotel',
   even: 'Build evenly across the group',
   cash: 'Not enough cash',
-  supply: 'No houses left in the bank',
 };
 
 /**
@@ -1094,7 +1095,6 @@ export function buildBlocker(s: GameState, id: number, i: number): BuildBlocker 
   if (pr.houses >= 5) return 'hotel';
   if (full && pr.houses > Math.min(...ownGroup(s, id, i).map((g) => prop(s, g).houses))) return 'even';
   if (me.cash < buildCost(s, id, i)) return 'cash';
-  if (pr.houses === 4 ? s.hotelSupply < 1 : s.houseSupply < 1) return 'supply';
   return null;
 }
 
@@ -1110,7 +1110,6 @@ function build(s: GameState, ev: GameEvent[], p: PlayerState, i: number): void {
   const pr = ownedProperty(s, p, i);
   const sq = square(i);
   const why = buildBlocker(s, p.id, i);
-  if (why === 'supply' && pr.houses === 4) fail('No hotels left in the bank');
   if (why) fail(BUILD_MSG[why]);
   const cost = buildCost(s, p.id, i);
   if (pr.houses === 4) {

@@ -148,6 +148,11 @@ function useSkillIfWorth(s: GameState, by: number): Action | null {
       const k = s.players.findIndex((x) => x.id === by);
       const next = [1, 2, 3, 4, 5, 6, 7, 8].map((j) => s.players[(k + j) % s.players.length]!).find((x) => x.id !== by && !x.bankrupt);
       if (!next) return null;
+      // วางอยู่แล้วและยังอยู่ข้างหน้าคู่แข่งคนถัดไปในระยะเต๋า = ไม่ต้องย้าย
+      if (s.trap?.owner === by) {
+        const d = (s.trap.square - next.pos + BOARD_SIZE) % BOARD_SIZE;
+        if (d >= 2 && d <= 12) return null;
+      }
       const ok = new Set(skillTargets(s, by));
       for (let j = 0; j < BOARD_SIZE; j++) {
         const sq = (next.pos + TRAP_AHEAD + j) % BOARD_SIZE;

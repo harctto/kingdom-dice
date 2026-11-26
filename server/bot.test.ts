@@ -327,7 +327,9 @@ describe('server bot', () => {
       pl(s, 0).pos = 23; // 30 = Go To Jail วางไม่ได้ → ช่องถัดไป
       assert.deepEqual(chooseAction(s, 3), { t: 'useSkill', by: 3, target: 31 });
       s.trap = { square: 5, owner: 3 };
-      assert.equal(chooseAction(s, 3).t, 'endTurn', 'one trap at a time');
+      assert.deepEqual(chooseAction(s, 3), { t: 'useSkill', by: 3, target: 31 }, 'trap behind the rival moves ahead');
+      s.trap = { square: 28, owner: 3 };
+      assert.equal(chooseAction(s, 3).t, 'endTurn', 'trap already ahead stays');
       s.trap = null;
       s.phase = { t: 'roll' };
       assert.equal(chooseAction(s, 3).t, 'roll', 'only at the end of the turn');

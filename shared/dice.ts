@@ -14,6 +14,7 @@ export const TYCOON_RENT = 1.2; // tycoon: ค่าเช่าที่เก�
 export const THIEF_AMOUNT = 100; // thief: ขโมยเงินสดสูงสุด
 export const BLOCKADE_ROUNDS = 2; // blockade: ปิดถึงต้นตาที่ 2 ถัดไปของคนใช้ (ต้องน้อยกว่าคูลดาวน์)
 export const TRAP_AMOUNT = 150; // trap: คนที่ลงกับดักจ่ายให้เจ้าของ (เท่าที่มี)
+export const TRAP_MOVE_COOLDOWN = 2; // trap: ย้ายกับดักที่วางอยู่ (ทำได้เมื่อคูลดาวน์หลักหมดแล้ว) แล้วรอคูลดาวน์สั้นนี้
 export const TRAP_FORBIDDEN: readonly number[] = [0, 10, 30]; // trap: วางที่ Go / คุก / Go To Jail ไม่ได้
 /** คูลดาวน์ที่ส่งให้คนอื่นแทนค่าจริงของผู้ถือ trap (คนอื่นต้องไม่รู้ว่าเพิ่งวางกับดัก) */
 export const HIDDEN_COOLDOWN = -1;
@@ -47,7 +48,7 @@ export const DICE: Record<DiceId, DiceInfo> = {
   frost: { kind: 'active', cooldown: 6, arg: 'player', phases: ['roll', 'end'] }, // คู่แข่งข้ามตาถัดไป
   swap: { kind: 'active', cooldown: 5, arg: 'player', phases: ['roll'] }, // สลับตำแหน่งกับคู่แข่งแทนการทอย
   blockade: { kind: 'active', cooldown: 6, arg: 'square', phases: ['roll', 'end'] }, // ช่องของคู่แข่งเก็บค่าเช่าไม่ได้จนถึงตาถัดไปของเรา
-  trap: { kind: 'active', cooldown: 5, arg: 'square', phases: ['roll', 'end'] }, // วางกับดักลับ (ได้ทีละอัน) คู่แข่งที่ลงจ่ายให้เรา
+  trap: { kind: 'active', cooldown: 6, arg: 'square', phases: ['roll', 'end'] }, // วางกับดักลับ (ได้ทีละอัน) คู่แข่งที่ลงจ่ายให้เรา; วางอยู่แล้ว = ย้ายที่ (คูลดาวน์ TRAP_MOVE_COOLDOWN)
 };
 
 /** ปัดเป็นผลคูณของ 5 (ราคาทั้งหมดในเกมเป็นผลคูณของ 5 อยู่แล้ว) */
