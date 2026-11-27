@@ -87,6 +87,14 @@ function landScore(s: GameState, by: number, pos: number, cash: number): number 
   }
 }
 
+/** อัพเกรดที่คุ้มสุดในจังหวะนี้ (engine ตัดสินว่าช่องไหนได้: ช่องที่เพิ่งลง หรือทุกช่องถ้าลง Go พอดี): ชุดสีครบก่อน แล้วช่องที่บ้านน้อยสุด */
+function upgradeIfWorth(s: GameState, by: number, cash: number): Action | null {
+  const best = owned(s, by)
+    .filter((i) => buildBlocker(s, by, i) === null && cash - buildCost(s, by, i) >= RESERVE_BUILD)
+    .sort((x, y) => Number(fullSet(s, by, y)) - Number(fullSet(s, by, x)) || s.props[x]!.houses - s.props[y]!.houses || priceOf(y) - priceOf(x))[0];
+  return best === undefined ? null : { t: 'build', by, square: best };
+}
+
 /** ลูกเต๋าแบบกดใช้ (ใช้ซ้ำได้พร้อมคูลดาวน์): คืน action ถ้าถึงเวลาใช้ — ผ่าน skillBlocker/skillTargets ของ engine เสมอ กัน action ถูกปฏิเสธ */
 function useSkillIfWorth(s: GameState, by: number): Action | null {
   const p = s.players.find((x) => x.id === by);
@@ -260,6 +268,9 @@ export function chooseAction(s: GameState, by: number, mem: BotMemory = newBotMe
 
   switch (s.phase.t) {
     case 'roll': {
+      // ทอยได้ดับเบิล: ตายังไม่จบ ต้องอัพเกรดช่องที่เพิ่งลงก่อนทอยต่อ ไม่งั้นเสียสิทธิ์
+      const upgrade = upgradeIfWorth(s, by, p.cash);
+      if (upgrade) return upgrade;
       const skill = useSkills ? useSkillIfWorth(s, by) : null;
       if (skill) return skill;
       if (p.inJail && p.jailCards.length > 0) return { t: 'useJailCard', by };
@@ -336,12 +347,9 @@ export function chooseAction(s: GameState, by: number, mem: BotMemory = newBotMe
     case 'end': {
       const offer = proposeTrade(s, by, p.cash, mem);
       if (offer) return offer;
+      const upgrade = upgradeIfWorth(s, by, p.cash);
+      if (upgrade) return upgrade;
       const mine = owned(s, by);
-      // อัพเกรดที่คุ้มสุด: ช่องในชุดสีที่ครบก่อน (ค่าเช่า ×2) แล้วช่องที่บ้านน้อยสุด; ลง Go พอดีเลือกได้ทุกช่อง
-      const buildable = mine
-        .filter((i) => buildBlocker(s, by, i) === null && p.cash - buildCost(s, by, i) >= RESERVE_BUILD)
-        .sort((x, y) => Number(fullSet(s, by, y)) - Number(fullSet(s, by, x)) || s.props[x]!.houses - s.props[y]!.houses || priceOf(y) - priceOf(x))[0];
-      if (buildable !== undefined) return { t: 'build', by, square: buildable };
       const lift = mine.find((i) => s.props[i]!.mortgaged && p.cash - unmortgageCost(i) >= RESERVE_BUILD);
       if (lift !== undefined) return { t: 'unmortgage', by, square: lift };
       return (useSkills ? useSkillIfWorth(s, by) : null) ?? { t: 'endTurn', by };

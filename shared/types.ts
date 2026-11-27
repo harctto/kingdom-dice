@@ -116,7 +116,7 @@ export interface GameState {
   doubles: number;
   /** ตานี้ทอยได้ doubles → ทอยอีกหลังจัดการช่องนี้เสร็จ */
   rollAgain: boolean;
-  upgradeUsed: boolean; // อัพเกรดช่องที่ยืนอยู่ (ไม่ครบสี) ได้ครั้งเดียวต่อการลงช่อง
+  upgradeUsed: boolean; // อัพเกรดได้ครั้งเดียวต่อการลงช่อง
   /** เดินลงช่องแล้วในตานี้ (ต้น turn = false: ยังอัพเกรดช่องที่ยืนอยู่แบบไม่ครบสีไม่ได้) */
   moved: boolean;
   /** ลำดับไพ่ในสำรับ (id ที่ index 0 = ใบบนสุด). ห้ามส่งให้ client (ใช้ publicState) */

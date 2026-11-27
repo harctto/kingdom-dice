@@ -423,6 +423,20 @@ describe('landing on a property owned by someone else', () => {
 });
 
 describe('upgrades and buyout price', () => {
+  it('a full colour set still needs landing on the square or on Start', () => {
+    const s = setup();
+    own(s, 0, 1, 3);
+    s.moved = true;
+    s.phase = { t: 'end' };
+    at(s, 0, 5); // ทางรถไฟ
+    assert.equal(buildBlocker(s, 0, 1), 'set');
+    reject(s, { t: 'build', by: 0, square: 1 }, /Land on this property/);
+    at(s, 0, 1);
+    const r = act(s, { t: 'build', by: 0, square: 1 }).state;
+    assert.equal(r.props[1]!.houses, 1);
+    assert.equal(buildBlocker(r, 0, 1), 'once');
+    assert.equal(buildBlocker(r, 0, 3), 'set');
+  });
   it('can build on a landed-on own square without the full group, once per visit', () => {
     const s = setup();
     own(s, 0, 3);
@@ -958,20 +972,22 @@ describe('buildings', () => {
   const brown = () => {
     const s = setup();
     own(s, 0, 1, 3);
+    s.moved = true; // ลง Go พอดี: อัพเกรดช่องไหนของตัวเองก็ได้
+    at(s, 0, 0);
     return s;
   };
-  it('needs the whole color group', () => {
+  it('needs landing on the square or on Start', () => {
     const s = setup();
     own(s, 0, 1);
-    reject(s, { t: 'build', by: 0, square: 1 }, /whole color group/);
+    reject(s, { t: 'build', by: 0, square: 1 }, /Land on this property/);
   });
-  it('builds evenly and charges the house price', () => {
-    let s = act(brown(), { t: 'build', by: 0, square: 1 }).state;
+  it('charges the house price, once per visit, with no even-building rule', () => {
+    const s = act(brown(), { t: 'build', by: 0, square: 1 }).state;
     assert.equal(player(s, 0).cash, 1450);
     assert.equal(s.houseSupply, 31);
-    reject(s, { t: 'build', by: 0, square: 1 }, /evenly/);
-    s = act(s, { t: 'build', by: 0, square: 3 }).state;
-    assert.equal(s.props[3]!.houses, 1);
+    reject(s, { t: 'build', by: 0, square: 3 }, /only once/);
+    s.upgradeUsed = false;
+    assert.equal(act(s, { t: 'build', by: 0, square: 1 }).state.props[1]!.houses, 2);
   });
   it('upgrading to a hotel returns four houses to the bank', () => {
     const s = brown();
@@ -982,6 +998,7 @@ describe('buildings', () => {
     assert.equal(r.props[1]!.houses, 5);
     assert.equal(r.hotelSupply, 11);
     assert.equal(r.houseSupply, 28);
+    r.upgradeUsed = false;
     reject(r, { t: 'build', by: 0, square: 1 }, /hotel/);
   });
   it('the bank never runs out of houses or hotels', () => {
@@ -993,9 +1010,9 @@ describe('buildings', () => {
     s.hotelSupply = 0;
     assert.equal(act(s, { t: 'build', by: 0, square: 1 }).state.props[1]!.houses, 5);
   });
-  it('cannot build when a property of the group is mortgaged or cash is short', () => {
+  it('cannot build on a mortgaged property or when cash is short', () => {
     const s = brown();
-    s.props[3]!.mortgaged = true;
+    s.props[1]!.mortgaged = true;
     reject(s, { t: 'build', by: 0, square: 1 }, /Unmortgage/);
     const t = brown();
     cash(t, 0, 10);
@@ -1295,12 +1312,7 @@ describe('random play keeps the rules consistent', () => {
       }
       default: {
         if (s.trade) return { t: 'rejectTrade', by };
-        const buildable = s.props.findIndex((pr, i) => {
-          const sq = SQUARES[i]!;
-          if (pr.owner !== by || sq.kind !== 'property' || pr.houses >= 5) return false;
-          const grp = groupSquares(sq.group!);
-          return grp.every((g) => s.props[g]!.owner === by && !s.props[g]!.mortgaged) && pr.houses === Math.min(...grp.map((g) => s.props[g]!.houses)) && p.cash > (sq.houseCost as number) + 300;
-        });
+        const buildable = s.props.findIndex((_, i) => buildBlocker(s, by, i) === null && p.cash > (SQUARES[i]!.houseCost as number) + 300);
         if (buildable >= 0 && s.houseSupply > 0 && s.hotelSupply > 0) return { t: 'build', by, square: buildable };
         return { t: 'endTurn', by };
       }
@@ -1546,6 +1558,8 @@ describe('dice: passive abilities', () => {
     give(s, 0, 'builder');
     own(s, 0, 1, 3);
     s.phase = { t: 'end' };
+    s.moved = true;
+    at(s, 0, 1);
     assert.equal(buildCost(s, 0, 1), 40); // 50 * 0.75 = 37.5 → 40
     assert.equal(buildCost(s, 1, 1), 50);
     const r = act(s, { t: 'build', by: 0, square: 1 });
@@ -1901,12 +1915,12 @@ describe('trap die', () => {
     assert.equal(player(placed.state, 0).cooldown, DICE.trap.cooldown);
     return untilTurnOf(placed.state, 1);
   }
-  it('trap can be set anywhere except Go, Jail and Go To Jail', () => {
+  it('trap can be set anywhere except the four corners', () => {
     const s = setup(3);
     give(s, 0, 'trap');
     const targets = skillTargets(s, 0);
-    assert.equal(targets.length, 37);
-    for (const bad of [0, 10, 30]) {
+    assert.equal(targets.length, 36);
+    for (const bad of [0, 10, 20, 30]) {
       assert.ok(!targets.includes(bad));
       reject(s, { t: 'useSkill', by: 0, target: bad }, /valid target/);
     }

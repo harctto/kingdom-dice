@@ -15,7 +15,7 @@ export const THIEF_AMOUNT = 100; // thief: ขโมยเงินสดสู�
 export const BLOCKADE_ROUNDS = 2; // blockade: ปิดถึงต้นตาที่ 2 ถัดไปของคนใช้ (ต้องน้อยกว่าคูลดาวน์)
 export const TRAP_AMOUNT = 150; // trap: คนที่ลงกับดักจ่ายให้เจ้าของ (เท่าที่มี)
 export const TRAP_MOVE_COOLDOWN = 2; // trap: ย้ายกับดักที่วางอยู่ (ทำได้เมื่อคูลดาวน์หลักหมดแล้ว) แล้วรอคูลดาวน์สั้นนี้
-export const TRAP_FORBIDDEN: readonly number[] = [0, 10, 30]; // trap: วางที่ Go / คุก / Go To Jail ไม่ได้
+export const TRAP_FORBIDDEN: readonly number[] = [0, 10, 20, 30]; // trap: วางที่ 4 ช่องมุม (Go / คุก / Free Parking / Go To Jail) ไม่ได้
 /** คูลดาวน์ที่ส่งให้คนอื่นแทนค่าจริงของผู้ถือ trap (คนอื่นต้องไม่รู้ว่าเพิ่งวางกับดัก) */
 export const HIDDEN_COOLDOWN = -1;
 

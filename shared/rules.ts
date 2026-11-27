@@ -1062,22 +1062,21 @@ function ownGroup(s: GameState, id: number, i: number): number[] {
   return groupSquares(square(i).group as NonNullable<ReturnType<typeof square>['group']>).filter((g) => prop(s, g).owner === id);
 }
 
-export type BuildBlocker = 'color' | 'set' | 'land' | 'once' | 'mortgaged' | 'hotel' | 'even' | 'cash';
+export type BuildBlocker = 'color' | 'set' | 'land' | 'once' | 'mortgaged' | 'hotel' | 'cash';
 const BUILD_MSG: Record<BuildBlocker, string> = {
   color: 'You can only build on colored properties',
   land: 'Land on a property first: you cannot upgrade at the start of your turn',
   once: 'You can upgrade a landed-on square only once per visit',
-  set: 'You need the whole color group, or to land on this property (or on Start), to build',
+  set: 'Land on this property (or on Start) to build',
   mortgaged: 'Unmortgage this property first',
   hotel: 'Already has a hotel',
-  even: 'Build evenly across the group',
   cash: 'Not enough cash',
 };
 
 /**
  * เหตุผลที่ id สร้างบ้านบนช่อง i ไม่ได้ (null = ได้).
- * ครบสี: สร้างได้ตามปกติ (เสมอกันทั้งกลุ่ม). ไม่ครบสี: ต้อง "เดินลงช่องนั้นในตานี้" (ต้นตายืนอยู่เฉย ๆ ไม่นับ)
- * หรือเดินลงจุดเริ่มต้นพอดี (อัพเกรดช่องไหนที่เป็นของตัวเองก็ได้) และอัพเกรดได้ครั้งเดียวต่อการลงช่อง
+ * ต้อง "เดินลงช่องนั้นในตานี้" (ต้นตายืนอยู่เฉย ๆ ไม่นับ) หรือเดินลงจุดเริ่มต้นพอดี (อัพเกรดช่องไหนที่เป็นของตัวเองก็ได้)
+ * อัพเกรดได้ครั้งเดียวต่อการลงช่อง; ครบสีก็ใช้กติกาเดียวกัน ไม่บังคับสร้างเท่ากัน
  */
 export function buildBlocker(s: GameState, id: number, i: number): BuildBlocker | null {
   const sq = square(i);
@@ -1085,15 +1084,11 @@ export function buildBlocker(s: GameState, id: number, i: number): BuildBlocker 
   if (sq.kind !== 'property') return 'color';
   if (pr.owner !== id) return 'set';
   const me = P(s, id);
-  const full = ownsGroup(s, id, i);
-  if (!full) {
-    if (!s.moved) return me.pos === i ? 'land' : 'set';
-    if (me.pos !== i && me.pos !== GO_POS) return 'set';
-    if (s.upgradeUsed) return 'once';
-    if (pr.mortgaged) return 'mortgaged';
-  } else if (ownGroup(s, id, i).some((g) => prop(s, g).mortgaged)) return 'mortgaged';
+  if (!s.moved) return me.pos === i ? 'land' : 'set';
+  if (me.pos !== i && me.pos !== GO_POS) return 'set';
+  if (s.upgradeUsed) return 'once';
+  if (pr.mortgaged) return 'mortgaged';
   if (pr.houses >= 5) return 'hotel';
-  if (full && pr.houses > Math.min(...ownGroup(s, id, i).map((g) => prop(s, g).houses))) return 'even';
   if (me.cash < buildCost(s, id, i)) return 'cash';
   return null;
 }
@@ -1118,7 +1113,7 @@ function build(s: GameState, ev: GameEvent[], p: PlayerState, i: number): void {
   } else {
     s.houseSupply--;
   }
-  if (!ownsGroup(s, p.id, i)) s.upgradeUsed = true;
+  s.upgradeUsed = true;
   p.cash -= cost;
   pr.houses++;
   ev.push({ t: 'build', player: p.id, square: i, level: pr.houses });

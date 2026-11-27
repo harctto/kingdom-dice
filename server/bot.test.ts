@@ -146,6 +146,19 @@ describe('server bot', () => {
     assert.ok(a.t === 'build' && (a.square === 1 || a.square === 3), 'full set first');
   });
 
+  it('builds on a landed square before rolling again after doubles, never from a railroad', () => {
+    const s = base();
+    me(s).cash = 1000;
+    s.props[1]!.owner = 0;
+    s.props[3]!.owner = 0;
+    s.phase = { t: 'roll' };
+    s.moved = true;
+    me(s).pos = 1;
+    assert.deepEqual(chooseAction(s, 0), { t: 'build', by: 0, square: 1 });
+    me(s).pos = 5; // ลงทางรถไฟ: ครบสีก็สร้างไม่ได้
+    assert.equal(chooseAction(s, 0).t, 'roll');
+  });
+
   it('four bots play whole games: every chosen action is legal and some games end', () => {
     let finished = 0;
     const seeds = 25;
