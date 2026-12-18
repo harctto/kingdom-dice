@@ -77,6 +77,7 @@ const url = (import.meta.env.VITE_WS_URL as string | undefined) || wsUrlFor(loca
 - `VITE_WS_URL` ใช้เฉพาะเมื่อ client กับ server อยู่คนละ host (ค่านี้ฝังตอน build และเป็น public)
 - URL หน้าเกมต้องลงท้ายด้วย `/` (`/games/<id>/`): ถ้าไม่มี ทั้ง asset (`base: './'`) และ WS จะชี้ไปโฟลเดอร์แม่
 - ถ้า client เปลี่ยน path ด้วย `history.replaceState` ให้คง `location.pathname` เดิม
+- **path ของ asset ใน public/ ห้ามขึ้นต้นด้วย `/`** ในโค้ด TS (`'assets/bgMusic/'` ไม่ใช่ `'/assets/bgMusic/'`): Vite แก้ให้เองเฉพาะ `import` และ `url()` ใน CSS ส่วน string ใน TS (เพลง, `GLTFLoader`, `<img src>`) ไม่ถูกแก้ ถ้ามี `/` นำหน้าจะได้ 404 ที่ `https://<host>/assets/...` เมื่อเกมอยู่ใต้ subfolder
 
 ---
 

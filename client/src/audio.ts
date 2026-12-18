@@ -13,7 +13,7 @@ function readFlag(key: string): boolean {
 }
 
 // ---------- เพลงพื้นหลัง: ไฟล์ใน client/public/assets/bgMusic (เพิ่ม/ลบไฟล์แล้วแก้รายการนี้) ----------
-const BG_DIR = '/assets/bgMusic/';
+const BG_DIR = 'assets/bgMusic/'; // relative: เกมอาจอยู่ใต้ subfolder (/games/<id>/)
 const BG_TRACKS = Array.from({ length: 10 }, (_, i) => `track${i + 1}.mp3`);
 const MUSIC_GAIN_MAX = 1.4; // สไลเดอร์ 100% ; ค่าเริ่มต้น 50% = 0.7
 const VOL_KEY = 'monopoly.musicVol';
