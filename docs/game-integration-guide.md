@@ -223,7 +223,7 @@ key ผิด/ถูกเพิกถอน/ถูกแทนที่แล�
 | `NAKA_API_URL` | base ของ platform API รวม `/api` |
 | `NAKA_SERVER_KEY` | server key ของเกมนี้จากหน้า Admin (`gsk_...`) (**ฝั่ง server เท่านั้น**) |
 | `PLATFORM=naka` | เปิดโหมดเชื่อม platform (ค่าอื่น = เล่นเดี่ยวแบบเดิม) |
-| `VITE_WS_URL` | (เฉพาะกรณี client กับ server อยู่คนละ host) `wss://...` ของ game server |
+| `VITE_WS_URL` | (เฉพาะกรณี client กับ server อยู่คนละ host) `wss://...` ของ game server · ไม่ตั้ง = client ต่อ `ws` ข้างโฟลเดอร์ของหน้าเกม (ดู `game-kit/GAME-STARTER.md` หัวข้อ URL ของ WebSocket) |
 
 **host:** client (static) ขึ้น Vercel ได้ แต่ **game server ที่ถือ WebSocket ค้างต้องอยู่ host ที่รันโปรเซสยาว ๆ ได้** (Render, Railway, Fly ฯลฯ) Vercel serverless รับ WebSocket ไม่ได้
 ถ้า platform รันในเครื่อง (localhost) แล้ว game server อยู่บน cloud ให้ใช้ tunnel (เช่น cloudflared) ให้ game server เรียก `NAKA_API_URL` ได้ และ `launchUrl` ต้องเป็น https
@@ -251,11 +251,34 @@ key ผิด/ถูกเพิกถอน/ถูกแทนที่แล�
    | `NAKA_PENDING_FILE` | ที่เก็บผลที่ส่งไม่สำเร็จ ระบบไฟล์ของ Render ล้างทุกครั้งที่ deploy/รีสตาร์ต ถ้าจะใช้จริงให้ติด Persistent Disk (แผนเสียเงิน) แล้วชี้มาที่ดิสก์ |
 
    ถ้าตั้ง `PLATFORM=naka` โดยไม่มี `NAKA_API_URL` หรือ `NAKA_SERVER_KEY` เกมจะ throw ตอนสตาร์ตและเว็บล่ม ให้ตั้ง **ครบทั้ง 3 ตัวพร้อมกัน**
-4. **ตรวจหลัง deploy**: สถานะเป็น Live → เปิด `https://<service>.onrender.com/` ได้ → log มี `platform=naka` และไม่มี `[naka] SERVER KEY REJECTED` → WebSocket `wss://<service>.onrender.com/ws` ต่อได้
+4. **ตรวจหลัง deploy**: สถานะเป็น Live → `https://<service>.onrender.com/healthz` ได้ `200` และ `"platform":"naka"` (ตั้งเป็น Health Check Path ของ Render ได้) → เปิด `https://<service>.onrender.com/` ได้ → log มี `platform=naka` และไม่มี `[naka] SERVER KEY REJECTED` → WebSocket `wss://<service>.onrender.com/ws` ต่อได้
 5. **ลงทะเบียนกับ platform**: ให้ทีม platform ตั้ง Game address เป็น `https://<service>.onrender.com/` (https, เกมต้อง live) และ players min/max ตาม spec (หัวข้อ 8) แล้วทดสอบตามเช็คลิสต์ท้ายหัวข้อ 10 จาก lobby ของ platform จริง
 6. **client กับ server คนละ host** (เช่น client บน Vercel): ตั้ง `VITE_WS_URL=wss://<service>.onrender.com/ws` ตอน build client และให้ server ตรวจ `Origin` ของ WebSocket ให้ตรงกับ origin ของ client
 
 ข้อควรระวัง: เสียง/ไฟล์ asset ขนาดใหญ่ทำให้ build และ deploy ช้า (ควรบีบอัด เช่น mp3/ogg แทน wav), การเปลี่ยน env ทุกครั้งทำให้ deploy ใหม่และตัดผู้เล่นที่กำลังเล่นอยู่ ควรทำตอนไม่มี match
+
+## 9.2 Deploy บนเว็บที่ทีม deploy เอง (เกมอยู่ใต้ subfolder)
+
+ใช้เมื่อหน้าเกมอยู่บนโดเมนของทีม เช่น `https://<games-host>/games/<id>/` แทนการใช้โดเมนของ Render ตัว server ยังเป็นโปรเซสเดียวที่เสิร์ฟ `dist/` และ `/ws` เหมือนเดิม และ build/env เหมือนหัวข้อ 9.1 ที่ต่างคือมี reverse proxy อยู่ข้างหน้า
+
+1. **รัน server เป็นโปรเซสค้าง** (`npm start`, ฟัง `$PORT`) แบบ **instance เดียวต่อเกม** เพราะห้อง/state อยู่ในหน่วยความจำ ถ้ามีหลาย instance ผู้เล่นห้องเดียวกันจะถูกแยก ห้ามใช้ serverless และให้รีสตาร์ตเองเมื่อโปรเซสตาย (systemd, pm2, docker `restart: always` ฯลฯ) ใช้ `GET /healthz` เป็น health check ของ container/monitor (ดู `game-kit/GAME-STARTER.md` หัวข้อ 3)
+2. **env** ชุดเดียวกับหัวข้อ 9.1 (`PLATFORM=naka`, `NAKA_API_URL`, `NAKA_SERVER_KEY`, `TRUST_PROXY=1`, `NODE_VERSION`) และให้ไฟล์ผลค้าง (`NAKA_PENDING_FILE` หรือชื่อที่เกมใช้) อยู่บนดิสก์ที่ไม่ถูกล้างตอน deploy
+3. **reverse proxy**: ส่ง `/games/<id>/` ทั้ง http และ **WebSocket upgrade** ไปที่ server โดย **ตัด prefix** `/games/<id>` ออก (server เห็น `/` และ `/ws`) ตั้ง timeout ของการเชื่อมต่อให้ยาวกว่ารอบ ping ของเกม และส่ง `X-Forwarded-For` ต่อ ตัวอย่าง nginx:
+   ```nginx
+   location = /games/<id> { return 301 /games/<id>/; }   # บังคับ / ท้าย URL
+   location /games/<id>/ {
+     proxy_pass http://127.0.0.1:<port>/;               # / ท้าย = ตัด prefix
+     proxy_http_version 1.1;
+     proxy_set_header Upgrade $http_upgrade;
+     proxy_set_header Connection "upgrade";
+     proxy_set_header Host $host;
+     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+     proxy_read_timeout 1h;
+   }
+   ```
+   ถ้าวาง `dist/` เป็นไฟล์ static บน host แยกจาก server ไม่ได้ผ่าน proxy เดียวกัน ให้ build client ด้วย `VITE_WS_URL=wss://<server-host>/ws` แทน
+4. **Game address** ใน Admin (หัวข้อ 8) = `https://<games-host>/games/<id>/` (มี `/` ท้ายเสมอ)
+5. **ตรวจหลัง deploy**: `https://<games-host>/games/<id>/healthz` ได้ `200` และ `"platform":"naka"` (ได้ `404` = proxy ยังไม่ส่งมาที่ server) → เปิด `https://<games-host>/games/<id>/` แล้ว asset โหลดครบ → WebSocket `wss://<games-host>/games/<id>/ws` ได้ `101` (ไม่ใช่ `404`) → log ของ server มี `platform=naka` และไม่มี `[naka] SERVER KEY REJECTED`. อาการ `WebSocket connection to 'wss://<games-host>/ws' failed` = client ยังต่อ root ของโดเมน (แก้ `net.ts` ตาม GAME-STARTER) หรือ proxy ไม่ได้ส่ง upgrade
 
 ## 10. ทดสอบเร็ว ๆ ด้วย curl
 
@@ -283,6 +306,7 @@ curl -s -X POST $API/internal/game-sessions/<sessionId>/result \
 - [ ] ปิด platform BE ชั่วคราวตอนจบเกม แล้วเปิดใหม่ → ผลถูกส่งสำเร็จด้วย retry และไม่จ่ายซ้ำ
 - [ ] จบแล้วมีแค่ปุ่มกลับ ไม่มี "เล่นอีกรอบ"
 - [ ] `#token` หายจาก address bar หลังโหลดหน้า
+- [ ] เปิดจาก Game address จริง (รวมกรณีอยู่ใต้ subfolder) → WebSocket ต่อได้ ไม่มี error ใน console
 - [ ] server key (`gsk_...`) ไม่ปรากฏในโค้ด client, ใน log, หรือใน Network ของ browser
 - [ ] key ของเกมอื่นเรียก session ของเกมนี้ไม่ได้ (ได้ `404`) และ key ที่ถูก Replace/Revoke แล้วได้ `401`
 

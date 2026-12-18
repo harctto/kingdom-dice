@@ -56,7 +56,9 @@ The platform stores `score`, `ko`, `xp`, `revives`, `hunts` (whole numbers, 0 wh
 ## 7. Server
 
 - Runtime / host (must keep WebSocket or long connections alive; not a serverless host):
+- Game address (with trailing `/`, e.g. `https://<host>/games/<id>/`) and where the WebSocket is (`<address>ws` behind a prefix-stripping proxy, or a separate `wss://` host):
 - Where undelivered results are kept (file / database) so a restart does not lose them:
+- Health check: `GET /healthz` returns `200` `{"ok":true,"platform":"naka"|"standalone"}`
 - Seat order = the roster order the platform returns
 
 ## 8. Done when (copy of the checklist in the guide)
@@ -67,4 +69,5 @@ The platform stores `score`, `ko`, `xp`, `revives`, `hunts` (whole numbers, 0 wh
 - [ ] result retried and kept across a restart
 - [ ] `ready`, `ended`, `leave` sent to the platform
 - [ ] runs inside the platform frame (sound, keyboard, mobile)
+- [ ] opened from the real Game address (also under a subfolder), the WebSocket connects with no console error
 - [ ] tested locally against a platform (guide section 11) and once on the real host

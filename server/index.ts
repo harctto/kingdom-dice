@@ -21,6 +21,7 @@ const DEV = argv.includes('--dev');
 const PORT = Number(argVal('--port') ?? process.env.PORT ?? 2567);
 const TRUST_PROXY = process.env.TRUST_PROXY === '1';
 
+const NAKA = process.env.PLATFORM === 'naka'; // ตรงกับเงื่อนไขใน createAdapter
 const adapter = createAdapter(process.env.PLATFORM);
 const gameLog = createGameLog(process.env, DEV);
 const manager = new RoomManager(Date.now, {
@@ -52,6 +53,12 @@ const MIME: Record<string, string> = {
 const server = http.createServer((req, res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://localhost');
+    // health check ของ host/monitor: ตอบทันที ไม่แตะ DB/platform API ไม่มีข้อมูลลับ
+    if (url.pathname === '/healthz') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: true, platform: NAKA ? 'naka' : 'standalone' }));
+      return;
+    }
     if (url.pathname.startsWith('/admin/logs')) {
       void handleAdminLogs(req, res, url, { reader: gameLog.reader, token: process.env.ADMIN_TOKEN, dev: DEV }).catch(() => {
         if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain' });

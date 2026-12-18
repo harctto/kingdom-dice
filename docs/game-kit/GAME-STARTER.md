@@ -34,7 +34,7 @@
 | Client | **Three.js** + Vite · ไม่ใช้ React/framework |
 | Server | Node ≥ 22 + `ws` · รันด้วย `tsx` · server ตัวเดียวเสิร์ฟทั้งหน้าเว็บ (`dist/`) และ WebSocket `/ws` |
 | Dev | `concurrently` รัน server (watch) + Vite พร้อมกัน · Vite proxy `/ws` → server |
-| Deploy | Render / Railway / Fly · region **Singapore** (ping จากไทย ~30–50ms) |
+| Deploy | Render / Railway / Fly หรือเว็บที่ทีม deploy เอง (เกมอยู่ใต้ subfolder `/games/<id>/`) · region **Singapore** (ping จากไทย ~30–50ms) · ดู `game-integration-guide.md` §9.1–9.2 |
 
 ### package.json scripts มาตรฐาน
 ```json
@@ -62,6 +62,22 @@ export default defineConfig({
 ```
 `host: true` = มือถือใน Wi-Fi เดียวกันเปิดทดสอบได้
 
+### URL ของ WebSocket ฝั่ง client (`client/src/net.ts`)
+ห้ามต่อ `location.host + '/ws'` (root ของโดเมน): เกมที่ถูกเสิร์ฟใต้ subfolder จะต่อผิดที่ แล้วได้ `WebSocket connection to 'wss://<host>/ws' failed`
+ให้ต่อ `ws` **ข้างโฟลเดอร์ของหน้าเกม** แทน โค้ดชุดเดียวใช้ได้ทั้งเสิร์ฟจาก root (Render, dev) และใต้ subfolder (เว็บที่ deploy เอง):
+```ts
+export function wsUrlFor(pageHref: string): string {
+  const u = new URL('ws', pageHref);              // /games/<id>/ → /games/<id>/ws ; / → /ws ; ทิ้ง ?query และ #token
+  u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+  return u.href;
+}
+const url = (import.meta.env.VITE_WS_URL as string | undefined) || wsUrlFor(location.href);
+```
+- server ฟัง `/ws` ที่เดียวเสมอ ส่วน prefix `/games/<id>` ให้ reverse proxy ตัดออกก่อนส่งต่อ
+- `VITE_WS_URL` ใช้เฉพาะเมื่อ client กับ server อยู่คนละ host (ค่านี้ฝังตอน build และเป็น public)
+- URL หน้าเกมต้องลงท้ายด้วย `/` (`/games/<id>/`): ถ้าไม่มี ทั้ง asset (`base: './'`) และ WS จะชี้ไปโฟลเดอร์แม่
+- ถ้า client เปลี่ยน path ด้วย `history.replaceState` ให้คง `location.pathname` เดิม
+
 ---
 
 ## 2. โครงสร้างโฟลเดอร์
@@ -73,7 +89,7 @@ shared/            โค้ดที่ server + client ใช้ร่วม�
   rules.ts         rules engine แบบ pure function (state, action) → state ใหม่ + events
   *.test.ts        test ของ rules
 server/
-  index.ts         http (เสิร์ฟ dist) + WebSocketServer + RoomManager + game loop
+  index.ts         http (เสิร์ฟ dist + `/healthz`) + WebSocketServer + RoomManager + game loop
   rooms.ts         RoomManager: สร้าง/หา/ลบห้อง, quick match, room code
   room.ts          Room: lobby → playing → ended, ที่นั่ง, host, ready, timer, reconnect
   bot.ts           บอทเล่นแทนคน / เติมที่ว่าง
@@ -108,6 +124,14 @@ docs/              game overview + gameplay (html/md)
 6. `maxPayload` เล็ก (4096), parse JSON ใน try/catch, เช็ค `msg && typeof msg === 'object'`
 7. `ping`/`pong` ทุก 2 วิ (วัด latency)
 8. ทุกอย่างสุ่มบน server ด้วย `crypto.randomInt` (สับไพ่ = Fisher–Yates)
+9. **route `/healthz`** สำหรับเช็คสถานะ server (health check ของ host, uptime monitor, ตรวจหลัง deploy) ตอบ `200` JSON ทันที ไม่แตะ DB/platform API และไม่ใส่ข้อมูลลับ (ห้ามมี key/env) ให้เช็คก่อนเสิร์ฟไฟล์ static:
+   ```ts
+   if (path === '/healthz') {
+     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+     return res.end(JSON.stringify({ ok: true, platform: naka ? 'naka' : 'standalone' }));
+   }
+   ```
+   (`path` = pathname ของ request, `naka` = มี platform adapter ของ NAKALITE อยู่หรือไม่) หลัง proxy ใต้ subfolder จะเรียกผ่าน `https://<host>/games/<id>/healthz`
 
 ---
 
@@ -225,3 +249,5 @@ export interface PlatformAdapter {
 - [ ] ปิดแท็บกลางเกม แล้วเปิดใหม่ → กลับเข้าเกมเดิมได้
 - [ ] มือถือแนวนอน + แนวตั้ง ใช้งานได้ 60fps
 - [ ] ไม่มี error ใน console ทั้ง client/server
+- [ ] `GET /healthz` ได้ `200` และ `{"ok":true,"platform":...}` ตรงกับโหมดที่ตั้ง
+- [ ] (ก่อนขึ้น host) `npm run build && npm start` แล้วเปิดเกมผ่าน proxy ที่เสิร์ฟใต้ `/games/<id>/` และตัด prefix (ทั้ง http และ WebSocket upgrade) → เข้า lobby ได้ ไม่มี WS error (ดู `game-integration-guide.md` §9.2)
