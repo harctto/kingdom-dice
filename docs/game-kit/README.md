@@ -31,13 +31,13 @@ setInterval(() => void naka.flushPending(), 60_000); void naka.flushPending();
 The kit lives in each game at `docs/game-kit/` (paths inside the docs assume that). Add it once with `git subtree`, so the files are plain files in the game repo (no submodule auth needed on Render or other build hosts):
 
 ```bash
-git subtree add --prefix docs/game-kit https://github.com/harctto/naka-lite-game-kit-init.git main --squash
+git subtree add --prefix docs/game-kit https://github.com/kosdesign/naka-lite-game-kit-init.git main --squash
 ```
 
 Pull the latest kit later:
 
 ```bash
-git subtree pull --prefix docs/game-kit https://github.com/harctto/naka-lite-game-kit-init.git main --squash
+git subtree pull --prefix docs/game-kit https://github.com/kosdesign/naka-lite-game-kit-init.git main --squash
 ```
 
 `naka-platform.ts` and `naka-platform.client.ts` are copied into the game's own `server/` and `client/` folders. After a pull, diff them against your copies and carry over the changes.
