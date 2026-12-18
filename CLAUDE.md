@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-เกม Kingdom Dice (เกมกระดานสไตล์ Monopoly) multiplayer (TypeScript strict, Three.js + Vite ไม่ใช้ React, Node ≥ 22 + `ws` + `tsx`) กฎการสร้างอยู่ใน `docs/game-kit/GAME-STARTER.md` (stack, netcode, ห้อง, Phase 1-4, Definition of Done) และสัญญาเชื่อมแพลตฟอร์ม NAKALITE อยู่ใน `docs/game-integration-guide.md` ไม่ใช่ git repo
+เกม Kingdom Dice (เกมกระดานสไตล์ Monopoly) multiplayer (TypeScript strict, Three.js + Vite ไม่ใช้ React, Node ≥ 22 + `ws` + `tsx`) กฎการสร้างอยู่ใน `docs/game-kit/GAME-STARTER.md` (stack, netcode, ห้อง, Phase 1-4, Definition of Done) และสัญญาเชื่อมแพลตฟอร์ม NAKALITE อยู่ใน `docs/game-kit/game-integration-guide.md` (`docs/game-kit/` = git subtree ของ repo `harctto/naka-lite-game-kit-init`: แก้ kit ที่ repo นั้น แล้วดึงด้วย `git subtree pull --prefix docs/game-kit https://github.com/harctto/naka-lite-game-kit-init.git main --squash`) ไม่ใช่ git repo
 
 ## Commands
 

@@ -5,7 +5,7 @@
  *   2. reportResult(...)  the ranking when the match ends (retried; kept in a store so a restart does not lose it)
  *   3. flushPending()     sends results that could not be delivered earlier (call it at start-up and every minute)
  *
- * Contract: docs/game-integration-guide.md. The platform decides the coins; the game only reports who finished where.
+ * Contract: docs/game-kit/game-integration-guide.md. The platform decides the coins; the game only reports who finished where.
  * The server key must stay on the game server: never in the client, a repository or a log.
  */
 

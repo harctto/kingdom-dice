@@ -1,7 +1,7 @@
 # Kingdom Dice (multiplayer, Three.js)
 
 เกม Kingdom Dice (เกมกระดานซื้อขายอสังหา สไตล์ Monopoly) เล่นหลายคนบน browser (PC + มือถือ) ทำตามกฎใน `docs/game-kit/GAME-STARTER.md`
-การเชื่อมแพลตฟอร์ม NAKALITE ดู `docs/game-integration-guide.md` (ยังไม่ทำ: วาง `PlatformAdapter` ไว้แล้ว)
+การเชื่อมแพลตฟอร์ม NAKALITE ดู `docs/game-kit/game-integration-guide.md` (ยังไม่ทำ: วาง `PlatformAdapter` ไว้แล้ว)
 
 ## รัน
 
