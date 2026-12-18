@@ -5,6 +5,17 @@ const BACKOFF_MS = [500, 1000, 2000, 4000];
 
 export type NetStatus = 'connecting' | 'open' | 'closed';
 
+/**
+ * WS URL ข้างโฟลเดอร์ของหน้าเกม ไม่ใช่ root ของโดเมน: เกมอาจถูกเสิร์ฟใต้ subfolder
+ * (เช่น https://host/games/kingdom-dice/ → wss://host/games/kingdom-dice/ws) แล้ว proxy
+ * ตัด prefix ส่งต่อให้ server ที่ /ws; เสิร์ฟที่ root ได้ /ws เหมือนเดิม. query/hash (#token) ไม่ติดไป
+ */
+export function wsUrlFor(pageHref: string): string {
+  const u = new URL('ws', pageHref);
+  u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+  return u.href;
+}
+
 export class Net {
   latency = 0;
   status: NetStatus = 'closed';
@@ -23,7 +34,7 @@ export class Net {
   private url(): string {
     const env = import.meta.env.VITE_WS_URL as string | undefined;
     if (env) return env;
-    return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+    return wsUrlFor(location.href);
   }
 
   connect(): void {
