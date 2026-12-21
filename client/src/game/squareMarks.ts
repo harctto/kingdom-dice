@@ -61,11 +61,16 @@ export function buildBarrier(p: Size): THREE.Group {
   const len = p.w * 0.82;
   const h = Math.min(p.w, p.d) * 0.32;
   const wood = new THREE.MeshStandardMaterial({ color: '#6b4524', roughness: 0.8 });
+  const brass = new THREE.MeshStandardMaterial({ color: '#e2b667', metalness: 0.56, roughness: 0.36 });
   for (const sx of [-1, 1]) {
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.09 * p.w, h, 0.09 * p.w), wood);
     post.position.set((sx * len) / 2, h / 2, 0);
     post.castShadow = true;
     g.add(post);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.04 * p.w, 0.08 * p.w, h * 0.14, 4), brass);
+    cap.rotation.y = Math.PI / 4;
+    cap.position.set(post.position.x, h * 1.07, 0);
+    g.add(cap);
   }
   const tex = stripeTexture();
   const barMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5 });
@@ -90,6 +95,14 @@ export function buildTrapModel(p: Size, ghost: boolean): THREE.Group {
   const base = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.35, r * 0.4, r * 0.12, 20), iron);
   base.position.y = r * 0.06;
   g.add(base);
+  const plate = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.28, r * 0.3, r * 0.06, 16),
+    new THREE.MeshStandardMaterial({ color: '#c98b40', metalness: 0.55, roughness: 0.4, ...fade }));
+  plate.position.y = r * 0.15;
+  g.add(plate);
+  const hinge = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.08, r * 0.08, r * 2.15, 10), iron);
+  hinge.rotation.z = Math.PI / 2;
+  hinge.position.y = r * 0.1;
+  g.add(hinge);
   const jaws: THREE.Object3D[] = [];
   for (const side of [1, -1]) {
     const jaw = new THREE.Group();

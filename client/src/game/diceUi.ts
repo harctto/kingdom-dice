@@ -19,5 +19,5 @@ export const DICE_EMOJI: Record<DiceId, string> = {
   trap: '🪤',
 };
 
-/** รูปเรนเดอร์ของลูกเต๋าแต่ละแบบ (Cycles จาก art/dice/dice.blend + แสงเรือง) ใช้ในหน้าเลือกลูกเต๋าและแผงลูกเต๋า */
-export const diceImage = (id: DiceId): string => `assets/dice/${id}.png`;
+// Renders of the actual game meshes (scripts/kingdom/portraits.mjs).
+export const diceImage = (id: DiceId): string => `assets/realm/die-${id}.webp`;

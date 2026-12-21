@@ -1,7 +1,4 @@
-// โมเดล 3D ของลูกเต๋า: ลูกบาศก์มุมมนที่มี "แต้ม 1-6" (rollDice หมุนลูกบาศก์ให้หงายแต้มตามที่ server ทอย)
-// loadDie(id) = โมเดลจาก Blender ของลูกเต๋าแต่ละแบบ (GLB); buildDie(id) = ลูกเต๋าสร้างด้วยโค้ด ใช้เป็นลูกธรรมดา
-// และใช้แทนชั่วคราวระหว่างโหลด GLB (สีตาม LOOKS)
-
+// Handcrafted dice in assets/realm. The painted versions provide a fallback if a file fails to load.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { DiceId } from '../../../shared/types.ts';
@@ -54,6 +51,11 @@ function faceTexture(n: number, look: Look): THREE.CanvasTexture {
   bg.addColorStop(1, look.bottom);
   x.fillStyle = bg;
   x.fillRect(0, 0, S, S);
+  x.lineWidth = 2;
+  x.strokeStyle = '#91602c80';
+  x.beginPath();
+  x.roundRect(17, 17, S - 34, S - 34, 37);
+  x.stroke();
   const a = 0.25 * S;
   const m = S / 2;
   const b = 0.75 * S;
@@ -68,6 +70,13 @@ function faceTexture(n: number, look: Look): THREE.CanvasTexture {
   for (const [px, py] of spots[n]!) {
     const r = n === 1 ? 0.15 * S : 0.095 * S;
     const col = n === 1 ? look.one : look.pip;
+    const lip = x.createLinearGradient(px, py - r, px, py + r);
+    lip.addColorStop(0, '#301802ad');
+    lip.addColorStop(1, '#fff4c9dc');
+    x.fillStyle = lip;
+    x.beginPath();
+    x.arc(px, py, r + 3, 0, Math.PI * 2);
+    x.fill();
     const g = x.createRadialGradient(px - r * 0.3, py - r * 0.3, r * 0.1, px, py, r);
     g.addColorStop(0, col[0]);
     g.addColorStop(1, col[1]);
@@ -112,29 +121,21 @@ export function buildDie(id: DiceId | null, size: number): THREE.Group {
   const g = new THREE.Group();
   const body = new THREE.Mesh(new RoundedBoxGeometry(1, 1, 1, 5, look.bevel), faceMaterials(key));
   body.castShadow = true;
+  body.receiveShadow = true;
   g.add(body);
   g.scale.setScalar(size);
   return g;
 }
 
-// ---------- โมเดลจาก Blender ----------
-
-/**
- * โมเดลลูกเต๋าที่ทำใน Blender (client/public/assets/dice/<id>.glb ขนาดขอบ 1, หน้า +y=1 -y=6 +x=3 -x=4 +z=2 -z=5 เหมือน buildDie)
- * คืนสำเนาใหม่ทุกครั้ง (material ใช้ร่วมกัน); สร้างใหม่ได้ด้วย scripts/dice/ (ดู art/dice/)
- */
-export async function loadDie(id: DiceId, size: number): Promise<THREE.Group> {
-  const g = await loadGltf(`dice/${id}.glb`);
-  const root = new THREE.Group();
-  const model = g.scene.clone(true);
+/** +Y=1, +Z=2, +X=3. The other three faces are their complements to seven. */
+export async function loadDie(id: DiceId | null, size: number): Promise<THREE.Group> {
+  const g = await loadGltf(`realm/die-${id ?? 'plain'}.glb`);
+  const model = g.scene.clone();
   model.traverse((o) => {
-    const m = o as THREE.Mesh;
-    if (!m.isMesh) return;
-    m.castShadow = true;
-    const mat = m.material as THREE.MeshStandardMaterial;
-    mat.envMapIntensity = 1.4;
+    if (!(o instanceof THREE.Mesh)) return;
+    o.castShadow = o.receiveShadow = true;
+    o.material.envMapIntensity = 1.4;
   });
-  root.add(model);
-  root.scale.setScalar(size);
-  return root;
+  model.scale.setScalar(size);
+  return model;
 }

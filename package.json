@@ -13,7 +13,7 @@
     "build": "vite build",
     "start": "tsx server/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test \"shared/**/*.test.ts\" \"server/**/*.test.ts\"",
+    "test": "tsx --test \"shared/**/*.test.ts\" \"server/**/*.test.ts\" \"client/src/**/*.test.ts\"",
     "bots": "tsx scripts/bots.ts",
     "e2e": "tsx scripts/e2e-4p.ts",
     "naka:smoke": "tsx scripts/naka-smoke.ts"

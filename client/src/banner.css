@@ -1,4 +1,4 @@
-/* ===================== แบนเนอร์ผู้เล่น + ปุ่มตราประทับ (สร้างด้วย CSS, ใช้รูปเฉพาะธง) — โหลดหลังสุด ===================== */
+/* ===================== แบนเนอร์ผู้เล่น + ปุ่มตราประทับ ===================== */
 
 /* ---------- แบนเนอร์ผู้เล่น ---------- */
 .hud .pbs { position: absolute; top: max(12px, env(safe-area-inset-top)); left: 12px; width: clamp(290px, 24vw, 340px); display: flex; flex-direction: column; gap: 24px; pointer-events: none; }
@@ -20,11 +20,37 @@
 }
 .hud .pb.turn { filter: drop-shadow(0 0 3px #fff3a8) drop-shadow(0 0 14px #ffd75a) drop-shadow(0 4px 5px rgba(0, 0, 0, 0.55)); }
 .hud .pb.out { opacity: 0.5; filter: grayscale(0.7) drop-shadow(0 4px 5px rgba(0, 0, 0, 0.55)); }
-.pb-cap { position: absolute; left: -2px; top: -10px; width: 58px; height: 78px; z-index: 2; pointer-events: none; background: var(--cap) 0 0 / 100% 100% no-repeat; }
-.hud .pb.c-blue { --cap: url(/assets/ui/cap_blue.png); }
-.hud .pb.c-red { --cap: url(/assets/ui/cap_red.png); }
-.hud .pb.c-green { --cap: url(/assets/ui/cap_green.png); }
-.hud .pb.c-yellow { --cap: url(/assets/ui/cap_yellow.png); }
+.pb-cap {
+  position: absolute;
+  left: -2px;
+  top: -10px;
+  width: 58px;
+  height: 78px;
+  z-index: 2;
+  pointer-events: none;
+}
+.pb-cap::before, .seat-portrait::before {
+  content: '';
+  position: absolute;
+  width: 100%;
+  top: 50%;
+  left: 0;
+  transform: translateY(-50%);
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  background: radial-gradient(ellipse at 50% 65%, var(--c), #0c1729 85%);
+  border: 2px solid #efc279;
+  box-shadow: inset 0 0 0 2px #532b19, 0 2px 4px #0a0f19aa;
+  border-radius: 50%;
+}
+.pb-cap img, .seat-portrait img {
+  position: absolute;
+  width: 123%;
+  left: -11.5%;
+  top: 50%;
+  transform: translateY(-57%);
+  filter: drop-shadow(0 2px 1px #06091487);
+}
 .pb-box {
   flex: 1;
   min-width: 0;

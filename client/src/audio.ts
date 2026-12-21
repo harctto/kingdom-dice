@@ -202,109 +202,203 @@ class Sfx {
   // ---------- sound effects ----------
   /** อีโมจิเด้งขึ้น */
   pop(): void {
-    this.tone(520, 0.08, { type: 'sine', vol: 0.14 });
-    this.tone(880, 0.1, { type: 'sine', vol: 0.1, at: 0.05 });
+    this.tone(415, .097, { vol: .137, to: 933, attack: .003 });
+    this.pluck(1175, .052, .082, .18);
   }
 
   click(): void {
-    this.tone(720, 0.05, { type: 'triangle', vol: 0.12 });
-    this.tone(480, 0.07, { type: 'triangle', vol: 0.08, at: 0.012 });
+    this.noise(.024, { f: 1970, vol: .12, attack: .001 });
+    this.tone(530, .056, { type: 'triangle', to: 308, vol: .127, attack: .001 });
   }
 
-  /** เต๋าหมุนกระทบพื้นไม้: คลิกถี่แล้วห่างขึ้น + ตุบสุดท้าย */
-  dice(): void {
-    let t = 0;
-    for (let i = 0; i < 14; i++) {
-      this.noise(0.035, { filter: 'bandpass', f: 1400 + Math.random() * 1800, q: 4, vol: 0.28 * (1 - i / 18), at: t });
-      this.tone(160 + Math.random() * 90, 0.05, { type: 'triangle', vol: 0.1 * (1 - i / 18), at: t });
-      t += 0.04 + i * 0.012 + Math.random() * 0.03;
+  /** One short wood-and-enamel impact, triggered by a single die touching down. */
+  dieImpact(strength: number, side: -1 | 1): void {
+    if (!this.on) return;
+    const pitch = (side < 0 ? .93 : 1.08) * (.96 + Math.random() * .08);
+    const gain = Math.sqrt(strength);
+    // Hard edge click, a brief resonant clack and the lower body of the table.
+    this.noise(.021 + .016 * strength, {
+      f: 3200 * pitch, to: 1650 * pitch, q: 1.8, attack: .0007, vol: .4 * gain,
+    });
+    this.tone(825 * pitch, .032, {
+      type: 'triangle', to: 535 * pitch, attack: .0009, vol: .155 * gain,
+    });
+    this.tone(225 * pitch, .04 + .045 * strength, {
+      to: 125 * pitch, attack: .0014, vol: .26 * strength,
+    });
+  }
+
+  // A plucked string, plus a shorter overtone for lute-like attacks.
+  private pluck(hz: number, at = 0, vol = .125, length = .38): void {
+    this.tone(hz, length, { type: 'triangle', vol, at, attack: .002, to: hz * .994 });
+    this.tone(hz * 2.012, length * .47, { vol: vol * .43, at, attack: .002 });
+    this.noise(.023, { f: hz * 3, vol: vol * .35, at });
+  }
+
+  private phrase(notes: number[], gap: number, vol = .12) {
+    notes.forEach((hz, i) => this.pluck(hz, i * gap, vol, i === notes.length - 1 ? .72 : .34));
+  }
+
+  private metal(hz: number, at = 0, gain = 1): void {
+    for (const [ratio, volume] of [[1, .108], [1.51, .048], [2.39, .03]] as const) {
+      this.tone(hz * ratio, .46 / ratio, { at, vol: volume * gain, attack: .001 });
     }
-    this.tone(95, 0.12, { vol: 0.3, at: t });
+    this.noise(.039, { f: 2600, vol: .17 * gain, at, attack: .001 });
   }
 
-  step(): void {
-    const p = 0.85 + Math.random() * 0.3;
-    this.tone(95 * p, 0.1, { vol: 0.28, to: 55 * p });
-    this.noise(0.06, { filter: 'lowpass', f: 600, vol: 0.14 });
+  private knock(at: number, strength: number): void {
+    this.tone(164, .135, { type: 'triangle', vol: .3 * strength, to: 66, at, attack: .001 });
+    this.noise(.064, { filter: 'lowpass', f: 1120, to: 320, vol: .3 * strength, at, attack: .001 });
+  }
+
+  step(landing = false): void {
+    const pitch = .92 + Math.random() * .16;
+    this.noise(.062, { f: 920 * pitch, to: 320, vol: .22, attack: .001 });
+    this.tone(139 * pitch, .095, { type: 'triangle', vol: .175, to: 69 * pitch, attack: .002 });
+    this.noise(.083, { f: 2550, q: .66, vol: .068, at: .022 });
+    if (landing) {
+      this.knock(.012, .52);
+      this.pluck(587, .045, .071, .25);
+    }
   }
 
   whoosh(): void {
-    this.noise(0.5, { filter: 'bandpass', f: 400, to: 2400, q: 0.8, vol: 0.2, attack: 0.15 });
+    this.noise(.38, { f: 340, to: 3300, q: 1.9, vol: .26, attack: .11 });
+    this.noise(.4, { f: 1850, to: 250, vol: .17, attack: .08, at: .14 });
   }
 
   coin(): void {
-    this.tone(1318, 0.22, { type: 'sine', vol: 0.18 });
-    this.tone(1760, 0.3, { type: 'sine', vol: 0.15, at: 0.07 });
-    this.tone(3520, 0.12, { type: 'sine', vol: 0.04, at: 0.07 });
+    this.metal(1480);
+    this.metal(1990, .068, .75);
   }
 
   coins(): void {
-    [0, 0.08, 0.17, 0.27].forEach((d, i) => this.tone(1175 * 1.12 ** i, 0.2, { vol: 0.15, at: d }));
-    this.tone(2349, 0.35, { vol: 0.12, at: 0.34 });
+    [1120, 1850, 1450, 2230, 1730].forEach((hz, i) => this.metal(hz, i * .063, .79));
+    this.pluck(784, .27, .095);
   }
 
   buy(): void {
-    this.tone(120, 0.14, { vol: 0.35, to: 70 }); // ตราประทับกระแทก
-    this.noise(0.08, { filter: 'lowpass', f: 900, vol: 0.2 });
-    this.coin();
+    this.knock(0, 1);
+    this.phrase([392, 494, 587, 784], .076);
   }
 
   pay(): void {
-    this.tone(660, 0.14, { type: 'triangle', vol: 0.16 });
-    this.tone(440, 0.22, { type: 'triangle', vol: 0.16, at: 0.1 });
+    this.metal(1250, 0, .71);
+    this.phrase([587, 440, 330], .087, .108);
   }
 
   rent(): void {
-    this.tone(130, 0.18, { vol: 0.3, to: 80 });
+    this.knock(0, .72);
     this.pay();
+    this.metal(880, .32, .68);
   }
 
-  card(): void {
-    this.noise(0.22, { filter: 'bandpass', f: 1800, to: 5200, q: 1.2, vol: 0.18, attack: 0.05 });
-    [784, 988, 1175].forEach((f, i) => this.tone(f, 0.45, { vol: 0.1, at: 0.12 + i * 0.07 }));
+  card(deck: 'chance' | 'chest'): void {
+    this.noise(.18, { f: 3700, to: 860, attack: .042, vol: .23 });
+    this.noise(.15, { f: 840, to: 2860, attack: .038, at: .102, vol: .18 });
+    if (deck === 'chest') this.knock(.14, .67);
+    this.phrase(deck === 'chance' ? [440, 659, 622, 880] : [392, 494, 587, 988], .097);
   }
 
-  jail(): void {
-    [180, 262, 412, 551].forEach((f, i) => this.tone(f, 0.9, { type: 'square', vol: 0.07 / (1 + i * 0.3) }));
-    this.noise(0.4, { filter: 'highpass', f: 2500, vol: 0.12 });
-  }
-
-  hammer(): void {
-    for (let i = 0; i < 3; i++) {
-      this.tone(210, 0.08, { type: 'triangle', vol: 0.3, at: i * 0.16, to: 120 });
-      this.noise(0.05, { filter: 'bandpass', f: 1500, vol: 0.18, at: i * 0.16 });
+  gate(closed: boolean): void {
+    if (closed) {
+      this.knock(0, 1.18);
+      this.metal(237, 0, 1.05);
+      this.metal(398, .052, .83);
+      this.metal(672, .148, .55);
+      this.tone(83, .72, { type: 'triangle', to: 62, vol: .156 });
+    } else {
+      this.metal(740);
+      this.metal(1080, .075, .74);
+      this.phrase([330, 494, 659, 988], .087);
     }
   }
 
+  hammer(): void {
+    [0, .137, .28].forEach((at, i) => {
+      this.knock(at, .61 + i * .12);
+      this.metal(474 + 42 * i, at, .58);
+    });
+  }
+
+  rail(): void {
+    this.knock(0, .3);
+    this.metal(590 + Math.random() * 70, 0, .35);
+  }
+
+  steam(): void {
+    this.noise(.134, { f: 1340, to: 500, attack: .018, vol: .134 });
+    this.knock(0, .27);
+  }
+
+  whistle(): void {
+    for (const f of [392, 523]) this.tone(f, .76, { vol: .11, attack: .088, to: f * 1.1 });
+    this.noise(.47, { f: 1450, q: 3, vol: .155, attack: .09 });
+  }
+
   gavel(): void {
-    this.tone(150, 0.12, { type: 'triangle', vol: 0.38, to: 90 });
-    this.noise(0.06, { filter: 'bandpass', f: 2200, vol: 0.2 });
+    this.knock(0, 1.07);
+    this.tone(336, .124, { vol: .16, type: 'triangle', to: 209 });
+    this.knock(.092, .43);
   }
 
   clink(): void {
-    this.tone(2400, 0.25, { vol: 0.1 });
-    this.tone(3100, 0.2, { vol: 0.07, at: 0.04 });
+    this.metal(1150);
+    this.metal(1650, .045, .53);
   }
 
-  /** ระฆังเตือนถึงตาเรา */
+  snap(): void {
+    this.knock(0, .81);
+    this.noise(.076, { filter: 'highpass', f: 2900, vol: .21, attack: .001 });
+    this.metal(357, .025);
+  }
+
   bell(): void {
-    this.tone(880, 1.1, { vol: 0.2 });
-    this.tone(1760, 0.8, { vol: 0.07 });
-    this.tone(2637, 0.5, { vol: 0.04 });
+    this.metal(659, 0, .81);
+    this.metal(988, .14);
+    this.tone(494, 1.03, { vol: .114, at: .14 });
   }
 
-  chime(): void {
-    [988, 1319].forEach((f, i) => this.tone(f, 0.5, { vol: 0.13, at: i * 0.09 }));
+  chime(): void { this.phrase([659, 831, 988], .073); }
+
+  event(id: 'festival' | 'boom' | 'drought' | 'bandits'): void {
+    if (id === 'festival') {
+      this.phrase([392, 494, 587, 784, 988, 784], .108);
+      this.knock(0, .63);
+      this.knock(.324, .56);
+    } else if (id === 'boom') {
+      this.coins();
+      this.phrase([330, 415, 494, 659, 831], .123);
+    } else if (id === 'drought') {
+      this.noise(1.48, { f: 530, to: 1800, q: 3, attack: .32, vol: .19 });
+      this.phrase([440, 392, 294], .184);
+    } else {
+      this.knock(0, 1);
+      this.knock(.19, .87);
+      this.knock(.45, 1);
+      this.phrase([196, 185, 147, 98], .15, .155);
+    }
+  }
+
+  skill(dice: string): void {
+    if (dice === 'frost') [1568, 1865, 2349, 3136].forEach((hz, i) => this.metal(hz, .071 * i, .68));
+    else if (dice === 'shield') { this.metal(395); this.metal(790, .13); }
+    else if (dice === 'blockade') this.hammer();
+    else if (dice === 'trap') this.clink();
+    else if (dice === 'thief') this.phrase([740, 554, 370], .065);
+    else { this.whoosh(); this.phrase([494, 740, 988], .088, .084); }
   }
 
   win(): void {
-    [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.55, { type: 'triangle', vol: 0.2, at: i * 0.16 }));
-    this.tone(1047, 1.3, { type: 'triangle', vol: 0.2, at: 0.66 });
-    this.tone(784, 1.3, { type: 'triangle', vol: 0.12, at: 0.66 });
+    this.phrase([392, 523, 659, 784, 659, 784, 1047], .138, .155);
+    this.pluck(262, .814, .16, 1.3);
+    this.pluck(523, .814, .13, 1.3);
+    this.metal(1047, .823);
   }
 
   lose(): void {
-    [392, 330, 262].forEach((f, i) => this.tone(f, 0.6, { type: 'sawtooth', vol: 0.09, at: i * 0.22, to: f * 0.96 }));
+    this.phrase([392, 330, 294, 247, 196], .18, .147);
+    this.tone(98, 1.2, { type: 'triangle', vol: .156, at: .34, to: 73 });
   }
 
   // ---------- background music (สุ่มเล่นไปเรื่อย ๆ ไม่ซ้ำเพลงเดิมติดกัน) ----------

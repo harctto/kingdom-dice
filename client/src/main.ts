@@ -12,6 +12,7 @@ import './hud.css';
 import './hud-img.css';
 import './banner.css';
 import './pick.css';
+import './kingdom.css';
 import type { PlayerInfo, ServerMsg } from '../../shared/protocol.ts';
 import type { GameEvent, GameState } from '../../shared/types.ts';
 import { mount, toast } from './dom.ts';

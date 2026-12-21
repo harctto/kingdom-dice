@@ -147,7 +147,9 @@ export class Hud {
       tool('t-gear', () => t('modal.menu'), () => this.open({ t: 'menu' })),
     );
     const chron = h('div', { class: 'chron' }, h('div', { class: 'chron-sign' }, this.chronTitle), h('div', { class: 'chron-scroll' }, this.logBody), this.diceRack);
-    this.el = h('div', { class: 'hud' }, this.banners, tools, chron, this.turnBanner, this.placePop, this.dicePop, this.cardPop, this.dock, this.timerEl, this.clockEl, this.chipEl, this.ping, this.tip, this.modal);
+    const matchInfo = h('div', { class: 'match-info' }, this.clockEl, this.chipEl);
+    const actions = h('div', { class: 'action-area' }, this.timerEl, this.dock);
+    this.el = h('div', { class: 'hud' }, this.banners, tools, chron, this.turnBanner, this.placePop, this.dicePop, this.cardPop, actions, matchInfo, this.ping, this.tip, this.modal);
     if (o.emote) {
       this.emotes = new EmotePicker(o.emote);
       this.el.append(this.emotes.el);
@@ -218,14 +220,16 @@ export class Hud {
     this.logBody.scrollTop = this.logBody.scrollHeight;
   }
 
-  showTurn(text: string, color: string): void {
-    this.turnBanner.textContent = text;
+  showTurn(text: string, color: string, event?: EventId): void {
+    const crests: Record<EventId, IconName> = { festival: 'crown', boom: 'bag', drought: 'castle', bandits: 'swords' };
+    this.turnBanner.classList.toggle('round-announcement', !!event);
+    this.turnBanner.replaceChildren(icon(event ? crests[event] : 'shield'), h('span', {}, text));
     this.turnBanner.style.setProperty('--c', color);
     this.restart(this.turnBanner);
   }
 
   showCard(deck: 'chance' | 'chest', text: string): void {
-    this.cardPop.replaceChildren(h('div', { class: `card-face ${deck}` }, h('strong', {}, deck === 'chance' ? t('card.chance') : t('card.chest')), h('p', {}, text)));
+    this.cardPop.replaceChildren(h('div', { class: `card-face ${deck}` }, icon(deck === 'chance' ? 'scroll' : 'bag'), h('strong', {}, deck === 'chance' ? t('card.chance') : t('card.chest')), h('p', {}, text)));
     this.cardPop.classList.add('show');
     setTimeout(() => this.cardPop.classList.remove('show'), 2400);
   }
@@ -246,8 +250,9 @@ export class Hud {
   }
 
   /** ชื่อพื้นที่ที่ตัวละครหยุด เด้งกลางจอสักพัก */
-  showPlace(text: string, color: string): void {
-    this.placePop.replaceChildren(h('div', { class: 'place-band', style: `background:${color}` }), h('span', { class: 'place-name' }, text));
+  showPlace(text: string, color: string, jail = false): void {
+    this.placePop.classList.toggle('prison', jail);
+    this.placePop.replaceChildren(jail ? icon('chain') : '', h('div', { class: 'place-band', style: `background:${color}` }), h('span', { class: 'place-name' }, text));
     this.restart(this.placePop);
   }
 
@@ -435,19 +440,24 @@ export class Hud {
         const st = seatStyle(p.id);
         const rank = rankOf.get(p.id) ?? 4;
         const rankTip = `${t('hud.rank', { n: rank })} · ${t('hud.worth', { amt: money(netWorth(s, p.id)) })}`;
-        const nm = `${info?.name ?? t('hud.player', { n: p.id + 1 })}${p.id === this.o.me ? ` ${t('hud.you')}` : ''}${info?.bot ? ' 🤖' : ''}`;
-        const tags = p.bankrupt ? t('hud.bankrupt') : [p.inJail ? t('hud.jail') : '', p.frozen ? t('hud.frozen') : '', info && !info.connected ? t('hud.offline') : ''].filter(Boolean).join(' · ');
+        const nm = info?.name ?? t('hud.player', { n: p.id + 1 });
+        const role = p.id === this.o.me ? t('hud.you') : info?.bot ? t('lobby.bot') : '';
+        const tags = p.bankrupt ? t('hud.bankrupt') : [role, p.inJail ? t('hud.jail') : '', p.frozen ? t('hud.frozen') : '', info && !info.connected ? t('hud.offline') : ''].filter(Boolean).join(' · ');
         const diceName = p.dice ? t(`dice.${p.dice}.name`) : '';
         const diceTip = p.dice ? `${DICE[p.dice].kind === 'active' && p.cooldown >= 0 ? (p.cooldown > 0 ? t('hud.diceCd', { dice: diceName, n: p.cooldown }) : t('hud.diceReady', { dice: diceName })) : diceName}: ${t(`dice.${p.dice}.desc`)}` : '';
-        // ธงด้านซ้ายเป็นรูปจาก reference; กล่องด้านขวาสร้างด้วย CSS เอง (จัดกึ่งกลางด้วย flex ตรงทุกขนาด)
+        const skill = !p.bankrupt && p.dice ? h(
+          'i', { class: `pb-skill${p.cooldown > 0 ? ' used' : ''}`, title: diceTip },
+          h('img', { src: diceImage(p.dice), alt: diceName }),
+          p.cooldown > 0 ? h('b', { class: 'pb-cd' }, String(p.cooldown)) : null,
+        ) : null;
         const b = h(
           'button',
           { type: 'button', title: rankTip, 'data-pid': String(p.id), class: `pb c-${st.color}${p.id === s.current ? ' turn' : ''}${acting.includes(p.id) ? ' acts' : ''}${p.bankrupt ? ' out' : ''}`, style: `--c:${st.css}` },
-          h('span', { class: 'pb-cap' }),
+          h('span', { class: 'pb-cap' }, h('img', { src: `assets/realm/${st.character}.webp`, alt: '', draggable: 'false' })),
           h(
             'span',
             { class: 'pb-box' },
-            h('span', { class: 'pb-name' }, h('span', {}, p.bankrupt || !p.dice ? null : h('i', { class: `pb-skill${p.cooldown > 0 ? ' used' : ''}`, title: diceTip }, DICE_EMOJI[p.dice], p.cooldown > 0 ? h('b', { class: 'pb-cd' }, String(p.cooldown)) : null), p.bankrupt || !p.dice ? null : ' ', nm), tags ? h('small', {}, tags) : null),
+            h('span', { class: 'pb-name' }, h('span', {}, skill, nm), tags ? h('small', { title: tags }, tags) : null),
             h('span', { class: `pb-rank r${rank}` }, p.bankrupt ? '✕' : String(rank)),
             h(
               'span',

@@ -1,6 +1,5 @@
 // หน้าเลือกลูกเต๋า: แสดงหลังกดเริ่มเกม (state = playing แต่ server ยังไม่มีเกม). เลือกก่อนได้ก่อน เลือกซ้ำกันไม่ได้ เปลี่ยนใจได้จนกว่าจะล็อก
 // หน้านี้ถูกวาดใหม่ทุกครั้งที่ server ส่ง room (มีรายการที่เลือกแล้วล่าสุด) คลิกการ์ด = จองทันที: หน้านี้ไม่เก็บสถานะการเลือกเอง แสดงตามที่ server ส่งเท่านั้น (ทุกคนเห็นตรงกัน ไฮไลต์ซ้ำกันไม่ได้)
-// หน้าตาอิงรูปอ้างอิง: ชิ้น UI ตัดไว้ที่ public/assets/ui/pick/ (scripts/dice/cut_pick_ui.py), รูปลูกเต๋าเรนเดอร์จาก Blender (diceImage)
 
 import { DICE, DICE_IDS } from '../../shared/dice.ts';
 import type { DiceId } from '../../shared/types.ts';
@@ -46,21 +45,12 @@ export function renderPick(v: RoomView): HTMLElement {
   // ---------- ปุ่มล่าง ----------
   // ป้ายสถานะ (กดไม่ได้): การเลือกเกิดตอนคลิกการ์ดแล้ว
   const status = h(
-    'button',
-    { class: `pick-btn choose${mine ? ' done' : ''}`, type: 'button', disabled: true, role: 'status' },
+    'div',
+    { class: `pick-status${mine ? ' done' : ''}`, role: 'status' },
+    mine ? diceIcon(mine) : null,
     h('span', {}, locked ? (mine ? t('pick.starting') : t('pick.title')) : mine ? t('pick.waiting') : t('pick.title')),
   );
   const leave = h('button', { type: 'button', class: 'pick-btn leave', onclick: v.leave }, h('span', {}, t('over.leave')));
-
-  // ---------- รายละเอียดลูกเต๋าที่เลือก (โหมดกะทัดรัดที่การ์ดไม่แสดงคำอธิบาย) ----------
-  const detail = h('div', { class: 'pick-detail', 'aria-live': 'polite' });
-  const showDetail = (id: DiceId | null) => {
-    if (!id) return void detail.replaceChildren(t('pick.sub'));
-    const info = DICE[id];
-    const kind = info.kind === 'passive' ? t('pick.passive') : `${t('pick.activeBadge')} · ${t('pick.cooldown', { n: info.cooldown })}`;
-    detail.replaceChildren(h('b', {}, t(`dice.${id}.name`)), `(${kind}) ${t(`dice.${id}.desc`)}`);
-  };
-  showDetail(mine ?? null);
 
   // ---------- การ์ดลูกเต๋า ----------
   const cards = DICE_IDS.map((id) => {
@@ -77,7 +67,7 @@ export function renderPick(v: RoomView): HTMLElement {
         style: owner !== undefined ? `--c:${seatStyle(owner).css}` : '',
         'aria-pressed': String(isMine),
       },
-      diceIcon(id),
+      h('span', { class: 'dice-art' }, diceIcon(id)),
       h('b', { class: 'dice-name' }, t(`dice.${id}.name`)),
       h(
         'span',
@@ -86,10 +76,9 @@ export function renderPick(v: RoomView): HTMLElement {
         info.kind === 'active' ? h('small', { class: 'dice-cd' }, t('pick.cooldown', { n: info.cooldown })) : null,
       ),
       h('span', { class: 'dice-desc' }, t(`dice.${id}.desc`)),
-      owner !== undefined ? h('span', { class: 'dice-owner' }, isMine ? t('pick.mine') : t('pick.taken', { name: nameOf(owner) })) : null,
+      owner !== undefined ? h('span', { class: 'dice-owner' }, isMine ? `✓ ${t('pick.mine')}` : t('pick.taken', { name: nameOf(owner) })) : null,
     );
     card.addEventListener('click', () => {
-      showDetail(id);
       if (!isMine) v.send({ t: 'pickDice', dice: id }); // ถ้ามีคนได้ไปก่อน server ตอบ error และ room ที่ส่งมาจะแสดงว่าถูกจองแล้ว
     });
     return card;
@@ -108,7 +97,6 @@ export function renderPick(v: RoomView): HTMLElement {
       h('header', { class: 'pick-head' }, h('h2', { class: 'pick-title' }, t('pick.title')), h('p', { class: 'pick-sub' }, t('pick.sub'))),
       timer,
       grid,
-      detail,
       h('div', { class: 'pick-foot' }, status, leave),
     ),
   );

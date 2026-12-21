@@ -1,65 +1,12 @@
-// ตกแต่งฉากนอกบอร์ด: พื้นหญ้า hex, แม่น้ำ, ท้องฟ้า, หอคอย, รั้ว, ป่า/เขา, ค่ายทหาร, ก้อนเมฆ
+// Island, moat and four roads. All model origins in the library are at ground level.
 import * as THREE from 'three';
-import { fit, hexModel, loadGltf, shadowed } from './assets.ts';
-import { HALF, SC, SEAT_STYLE } from './layout.ts';
-
-const GROUND_Y = -0.4;
+import { BANK_HEIGHT, buildRiver, REFLECTION_LAYER } from './river.ts';
+import { realmModel } from './assets.ts';
+import { HALF, SEAT_STYLE } from './layout.ts';
 
 function lcg(seed: number): () => number {
   let s = seed >>> 0;
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-}
-
-/** แม่น้ำคดเคี้ยวด้านหลังบอร์ด (ไกลจากกล้องปกติ) */
-const riverZ = (x: number) => -50 + 5 * Math.sin(x * 0.12);
-const pond = { x: 44, z: 22, r: 7 };
-const onWater = (x: number, z: number, margin = 0) => Math.abs(z - riverZ(x)) < 3 + margin || Math.hypot(x - pond.x, z - pond.z) < pond.r + margin;
-const inBoard = (x: number, z: number, m: number) => Math.abs(x) < HALF + m && Math.abs(z) < HALF + m;
-
-interface Placement {
-  x: number;
-  z: number;
-  y?: number;
-  rot?: number;
-  size: number;
-  tint?: number | [number, number, number];
-}
-
-/** วางโมเดลหลายสำเนาด้วย InstancedMesh (วาดครั้งเดียวต่อ mesh แม้มีหลายร้อยชิ้น) */
-async function instanced(parent: THREE.Object3D, name: string, list: Placement[], opts: { cast?: boolean; receive?: boolean } = {}): Promise<void> {
-  if (!list.length) return;
-  const g = await loadGltf(`hex/${name}.gltf`);
-  g.scene.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(g.scene);
-  const size = box.getSize(new THREE.Vector3());
-  const center = box.getCenter(new THREE.Vector3());
-  const natural = Math.max(size.x, size.z, 0.0001);
-  const meshes: THREE.Mesh[] = [];
-  g.scene.traverse((o) => {
-    if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
-  });
-
-  const placeMat = list.map((p) => {
-    const s = p.size / natural;
-    const m = new THREE.Matrix4().compose(
-      new THREE.Vector3(p.x, (p.y ?? 0) - box.min.y * s, p.z),
-      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.rot ?? 0),
-      new THREE.Vector3(s, s, s),
-    );
-    return m.multiply(new THREE.Matrix4().makeTranslation(-center.x, 0, -center.z));
-  });
-
-  for (const mesh of meshes) {
-    const im = new THREE.InstancedMesh(mesh.geometry, mesh.material, list.length);
-    list.forEach((p, i) => {
-      im.setMatrixAt(i, placeMat[i]!.clone().multiply(mesh.matrixWorld));
-      if (p.tint !== undefined) im.setColorAt(i, Array.isArray(p.tint) ? new THREE.Color(...p.tint) : new THREE.Color(p.tint, p.tint, p.tint));
-    });
-    im.castShadow = opts.cast ?? false;
-    im.receiveShadow = opts.receive ?? false;
-    im.frustumCulled = false;
-    parent.add(im);
-  }
 }
 
 
@@ -85,8 +32,8 @@ export function grassMaterial(repeat: number): THREE.MeshStandardMaterial {
   const x = c.getContext('2d')!;
   const r = lcg(7);
   const base = x.createLinearGradient(0, 0, S, S);
-  base.addColorStop(0, '#4b7733');
-  base.addColorStop(1, '#436d2d');
+  base.addColorStop(0, '#38724a');
+  base.addColorStop(1, '#427e49');
   x.fillStyle = base;
   x.fillRect(0, 0, S, S);
   // หย่อมสีใหญ่ → กลาง → เล็ก ให้พื้นไม่แบน
@@ -143,7 +90,7 @@ export function grassMaterial(repeat: number): THREE.MeshStandardMaterial {
     x.fill();
   }
   const tex = canvasTex(c, repeat);
-  return new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 1.6, roughness: 1 });
+  return new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 0.65, roughness: 1 });
 }
 
 /** ลานหินปูพื้น (cobblestone): ก้อนหินโค้งมน มีเงาขอบ ไฮไลต์ และรอยด่าง */
@@ -153,13 +100,13 @@ function stoneMaterial(repeat: number): THREE.MeshStandardMaterial {
   c.width = c.height = S;
   const x = c.getContext('2d')!;
   const r = lcg(11);
-  x.fillStyle = '#3d362e'; // ร่องปูนระหว่างก้อนหิน
+  x.fillStyle = '#554e47'; // ร่องปูนระหว่างก้อนหิน
   x.fillRect(0, 0, S, S);
   const cell = 128;
   for (let row = 0; row < S / cell; row++) {
     const off = (row & 1) * (cell / 2);
     for (let col = -1; col <= S / cell; col++) {
-      const sh = 50 + r() * 16;
+      const sh = 45 + r() * 12;
       const hue = 30 + r() * 12;
       const sat = 6 + r() * 8;
       const px = col * cell + off + 6 + r() * 3;
@@ -230,26 +177,6 @@ function dirtMaterial(repeat: number): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 1.2, roughness: 1 });
 }
 
-/** แถบน้ำตามเส้นโค้ง (แม่น้ำ) */
-function ribbon(width: number, y: number, color: string, roughness: number): THREE.Mesh {
-  const N = 80;
-  const pos: number[] = [];
-  const idx: number[] = [];
-  for (let i = 0; i <= N; i++) {
-    const x = -130 + (i * 260) / N;
-    const z = riverZ(x);
-    pos.push(x, y, z - width, x, y, z + width);
-    if (i < N) {
-      const a = i * 2;
-      idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color, roughness, metalness: roughness < 0.5 ? 0.15 : 0, side: THREE.DoubleSide }));
-}
 
 function skyDome(): THREE.Mesh {
   const mat = new THREE.ShaderMaterial({
@@ -266,153 +193,134 @@ function skyDome(): THREE.Mesh {
   return dome;
 }
 
-export async function buildDecor(scene: THREE.Scene): Promise<THREE.Object3D[]> {
-  const rnd = lcg(42);
-  const root = new THREE.Group();
-  scene.add(root);
-  scene.add(skyDome());
-  scene.background = new THREE.Color('#bfe0f0');
-  scene.fog = new THREE.Fog('#cfe6ee', 70, 190);
 
-  // ---------- พื้นดิน: ทุ่งหญ้าเรียบ + ลานหินใต้บอร์ด + ถนนดิน + แม่น้ำ ----------
-  const meadow = new THREE.Mesh(new THREE.CircleGeometry(230, 64), grassMaterial(46));
-  meadow.rotation.x = -Math.PI / 2;
-  meadow.position.y = GROUND_Y;
-  meadow.receiveShadow = true;
-  scene.add(meadow);
-
-  const PLAZA = HALF + 3.4 * SC;
-  const plaza = new THREE.Mesh(new THREE.BoxGeometry(PLAZA * 2, 0.22, PLAZA * 2), stoneMaterial(PLAZA / 2.2));
-  plaza.position.y = GROUND_Y + 0.11 - 0.02;
-  plaza.receiveShadow = true;
-  scene.add(plaza);
-  const rim = new THREE.Mesh(new THREE.BoxGeometry(PLAZA * 2 + 0.7, 0.14, PLAZA * 2 + 0.7), new THREE.MeshStandardMaterial({ color: '#3d362f', roughness: 1 }));
-  rim.position.y = GROUND_Y + 0.05;
-  scene.add(rim);
-
-  // ถนนดินออกจากลานทั้ง 4 ทิศ
-  const dirt = dirtMaterial(14);
-  for (const [w, d, x, z] of [
-    [3.2, 60, 0, PLAZA + 30],
-    [3.2, 60, 0, -PLAZA - 30],
-    [60, 3.2, PLAZA + 30, 0],
-    [60, 3.2, -PLAZA - 30, 0],
-  ] as const) {
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(w, d), dirt);
-    road.rotation.x = -Math.PI / 2;
-    road.position.set(x, GROUND_Y + 0.012, z);
-    road.receiveShadow = true;
-    scene.add(road);
-  }
-
-  // แม่น้ำ (ริมตลิ่งดินก่อน แล้วน้ำทับ) + บ่อน้ำ
-  const bank = ribbon(4.4, GROUND_Y + 0.005, '#7d6a45', 1);
-  const water = ribbon(3.1, GROUND_Y + 0.02, '#3f86b8', 0.22);
-  scene.add(bank, water);
-  const pondBank = new THREE.Mesh(new THREE.CircleGeometry(pond.r + 1.2, 40), new THREE.MeshStandardMaterial({ color: '#7d6a45', roughness: 1 }));
-  const pondWater = new THREE.Mesh(new THREE.CircleGeometry(pond.r, 40), new THREE.MeshStandardMaterial({ color: '#3f86b8', roughness: 0.22, metalness: 0.15 }));
-  for (const [m, y] of [[pondBank, 0.005], [pondWater, 0.02]] as const) {
-    m.rotation.x = -Math.PI / 2;
-    m.position.set(pond.x, GROUND_Y + y, pond.z);
-    scene.add(m);
-  }
-
-  // ---------- หอคอยสี่มุมบอร์ด + รั้วรอบบอร์ด ----------
-  const corners: [number, number][] = [
-    [HALF + 2.2 * SC, HALF + 2.2 * SC],
-    [-HALF - 2.2 * SC, HALF + 2.2 * SC],
-    [-HALF - 2.2 * SC, -HALF - 2.2 * SC],
-    [HALF + 2.2 * SC, -HALF - 2.2 * SC],
-  ];
-  await Promise.all(
-    corners.map(async ([x, z], i) => {
-      const t = fit(await hexModel(`building_tower_A_${SEAT_STYLE[i]!.color}`), 2.1 * SC);
-      t.position.set(x, GROUND_Y, z);
-      t.rotation.y = Math.atan2(-x, -z);
-      shadowed(t);
-      root.add(t);
-    }),
-  );
-  const fenceList: Placement[] = [];
-  const edge = HALF + 1.5 * SC;
-  for (let a = -HALF + 3.4 * SC; a <= HALF - 3.4 * SC; a += 1.9 * SC) {
-    fenceList.push({ x: a, z: edge, rot: 0, size: 1.9 * SC, y: GROUND_Y }, { x: a, z: -edge, rot: 0, size: 1.9 * SC, y: GROUND_Y });
-    fenceList.push({ x: edge, z: a, rot: Math.PI / 2, size: 1.9 * SC, y: GROUND_Y }, { x: -edge, z: a, rot: Math.PI / 2, size: 1.9 * SC, y: GROUND_Y });
-  }
-  await instanced(root, 'fence_stone_straight', fenceList, { cast: true });
-
-  // ---------- ค่าย/หมู่บ้านนอกบอร์ด ----------
-  const camps: [string, number, number, number, number][] = [];
-  SEAT_STYLE.forEach((st, i) => {
-    const a = Math.PI / 4 + (i * Math.PI) / 2; // ทแยงมุม
-    const r = HALF + 10 * SC;
-    camps.push([`building_barracks_${st.color}`, Math.cos(a) * r, Math.sin(a) * r, 3.6 * SC, a + Math.PI]);
-    camps.push([`building_archeryrange_${st.color}`, Math.cos(a + 0.28) * (r + 4), Math.sin(a + 0.28) * (r + 4 * SC), 3.2 * SC, a + 2.6]);
-    camps.push([`building_tower_B_${st.color}`, Math.cos(a - 0.3) * (r + 3), Math.sin(a - 0.3) * (r + 3 * SC), 2.4 * SC, a]);
-  });
-  await Promise.all(
-    camps.map(async ([name, x, z, size, rot]) => {
-      if (onWater(x, z, 3)) return;
-      const m = fit(await hexModel(name), size);
-      m.position.set(x, GROUND_Y, z);
-      m.rotation.y = rot;
-      shadowed(m);
-      root.add(m);
-    }),
-  );
-
-  // ของกระจุกกระจิกรอบรั้ว
-  const propNames = ['tent', 'barrel', 'crate_A_big', 'crate_B_big', 'sack', 'wheelbarrow', 'weaponrack', 'resource_lumber', 'resource_stone', 'building_grain', 'bucket_water', 'target', 'pallet', 'crate_A_small'];
-  const props = new Map<string, Placement[]>();
-  for (let k = 0; k < 70; k++) {
-    const side = Math.floor(rnd() * 4);
-    const along = (rnd() - 0.5) * (HALF * 2 - 6);
-    const out = HALF + (4.6 + rnd() * 3.2) * SC;
-    const [x, z] = [[along, out], [along, -out], [out, along], [-out, along]][side]!;
-    if (onWater(x!, z!, 1)) continue;
-    const name = propNames[Math.floor(rnd() * propNames.length)]!;
-    const big = name === 'tent' || name === 'building_grain';
-    const list = props.get(name) ?? [];
-    list.push({ x: x!, z: z!, y: GROUND_Y, rot: rnd() * 6.28, size: (big ? 2.0 : 0.9 + rnd() * 0.5) * SC });
-    props.set(name, list);
-  }
-  await Promise.all([...props].map(([name, list]) => instanced(root, name, list, { cast: true })));
-
-  // ---------- ป่า / หิน / เนิน / เทือกเขา ----------
-  const scatter = (count: number, rMin: number, rMax: number, size: () => number, y = GROUND_Y): Placement[] => {
-    const out: Placement[] = [];
-    for (let k = 0; k < count; k++) {
-      const a = rnd() * Math.PI * 2;
-      const r = rMin + rnd() * (rMax - rMin);
-      const x = Math.cos(a) * r;
-      const z = Math.sin(a) * r;
-      if (onWater(x, z, 1.5) || inBoard(x, z, 4 * SC)) continue;
-      out.push({ x, z, y, rot: rnd() * 6.28, size: size() });
+// One pair of hinged wings per butterfly. Their flight stays over the flower beds.
+function gardenFlight(scene: THREE.Scene) {
+  const outline = new THREE.Shape();
+  outline.moveTo(0, 0);
+  outline.bezierCurveTo(.21, -.27, .26, -.035, .125, .022);
+  outline.bezierCurveTo(.21, .18, .04, .2, 0, .032);
+  outline.closePath();
+  const wing = new THREE.ShapeGeometry(outline, 5).rotateX(Math.PI / 2);
+  const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  const wings = new THREE.InstancedMesh(wing, material, 16);
+  wings.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const obj = new THREE.Object3D();
+  const colors = ['#ffe25d', '#b6f5ff', '#ff8751', '#fff1af'];
+  for (let i = 0; i < wings.count; i++) wings.setColorAt(i, new THREE.Color(colors[(i >> 1) % 4]));
+  scene.add(wings);
+  return (t: number) => {
+    for (let i = 0; i < 8; i++) {
+      const a = Math.floor(i / 2) * Math.PI / 2, phase = i * 2.37 + t * (.88 + (i % 3) * .1);
+      const x = (i % 2 ? 1 : -1) * (5.22 + 1.54 * Math.sin(phase));
+      const z = 7.94 + .46 * Math.sin(phase * 2);
+      obj.position.set(x*Math.cos(a) + z*Math.sin(a), .9 + .24*Math.cos(phase*3), z*Math.cos(a) - x*Math.sin(a));
+      for (let j = 0; j < 2; j++) {
+        const side = j ? 1 : -1;
+        obj.rotation.set(0, a + phase, j * Math.PI - side * (.62 + .63*Math.sin(t*22+i)), 'YXZ');
+        obj.updateMatrix();
+        wings.setMatrixAt(2*i+j, obj.matrix);
+      }
     }
-    return out;
+    wings.instanceMatrix.needsUpdate = true;
   };
-  await Promise.all([
-    instanced(root, 'tree_single_A', scatter(95, HALF + 6 * SC, 64 * SC, () => (1.5 + rnd() * 1.2) * SC), { cast: true }),
-    instanced(root, 'tree_single_B', scatter(95, HALF + 6 * SC, 64 * SC, () => (1.5 + rnd() * 1.2) * SC), { cast: true }),
-    instanced(root, 'rock_single_A', scatter(26, HALF + 5 * SC, 60 * SC, () => (0.8 + rnd() * 1.0) * SC), { cast: true }),
-    instanced(root, 'rock_single_B', scatter(26, HALF + 5 * SC, 60 * SC, () => (0.8 + rnd() * 1.0) * SC), { cast: true }),
-    instanced(root, 'hills_A_trees', scatter(10, 34 * SC, 62 * SC, () => (7 + rnd() * 3) * SC).map((p) => ({ ...p, tint: [0.7, 0.92, 0.7] as [number, number, number] })), { cast: false }),
-    instanced(root, 'hills_C_trees', scatter(10, 34 * SC, 62 * SC, () => (7 + rnd() * 3) * SC).map((p) => ({ ...p, tint: [0.7, 0.92, 0.7] as [number, number, number] })), { cast: false }),
-    instanced(root, 'mountain_A_grass_trees', scatter(8, 56 * SC, 76 * SC, () => (11 + rnd() * 5) * SC).map((p) => ({ ...p, tint: [0.72, 0.9, 0.72] as [number, number, number] })), { cast: false }),
-    instanced(root, 'mountain_B_grass_trees', scatter(8, 56 * SC, 76 * SC, () => (11 + rnd() * 5) * SC).map((p) => ({ ...p, tint: [0.72, 0.9, 0.72] as [number, number, number] })), { cast: false }),
-  ]);
+}
 
-  // ---------- ก้อนเมฆ ----------
-  const clouds: THREE.Object3D[] = [];
-  const cloud = await hexModel('cloud_big');
-  for (let k = 0; k < 9; k++) {
-    const c = fit(cloud.clone(true), 7 + rnd() * 5);
+export async function buildDecor(scene: THREE.Scene) {
+  const rnd = lcg(241);
+  const sky = skyDome();
+  sky.layers.enable(REFLECTION_LAYER);
+  scene.add(sky);
+  for (const obj of scene.children) if (obj instanceof THREE.Light) obj.layers.enable(REFLECTION_LAYER);
+  scene.fog = new THREE.Fog('#bddce5', 68, 153);
+  const quay = HALF + 1.9;
+  const bank = quay + 6.6;
+  const floor = (w: number, d: number, y: number, mat: THREE.Material, x = 0, z = 0) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w,d), mat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x,y,z);
+    m.receiveShadow = true;
+    scene.add(m);
+  };
+  const updateRiver = await buildRiver(scene, quay, bank, grassMaterial(41), stoneMaterial(6), lcg(83));
+  const road = dirtMaterial(12);
+  const batches = new Map<string, THREE.Matrix4[]>();
+  const put = (id: string, x: number, y: number, z: number, angle = 0, scale = 1) => {
+    const list = batches.get(id) ?? [];
+    list.push(new THREE.Matrix4().makeRotationY(angle)
+      .scale(new THREE.Vector3(scale, scale, scale)).setPosition(x,y,z));
+    batches.set(id, list);
+  };
+
+  // Orient each side in its own local frame. Keep the four gates and bridge mouths clear.
+  SEAT_STYLE.forEach(({color}, i) => {
+    const a = i * Math.PI / 2, sin = Math.round(Math.sin(a)), cos = Math.round(Math.cos(a));
+    const side = (id: string, x: number, z: number, y: number, scale = 1, turn = 0) =>
+      put(id, x*cos + z*sin, y, z*cos - x*sin, a + turn, scale);
+    side('bridge',0,(bank+quay)/2,-.202);
+    side('turret_' + color,quay-.65,quay-.65,-.13,1.33);
+    floor(sin ? 69 : 3.3,sin ? 3.3 : 69,BANK_HEIGHT + .015,road,sin*(bank+34.5),cos*(bank+34.5));
+    for (const s of [-1,1]) {
+      for(let j=0; j<5; j++) side('wall',s*(2.92+j*2.028),quay-.3,-.13,1.02);
+      side('lamp',s*1.68,quay-.69,-.13,.94);
+      side('lamp',s*1.75,bank+.31,BANK_HEIGHT,1.1);
+      for (let k=0; k<4; k++) side('roses',s*(3.2+k*2.22),quay-.99,-.13,.77);
+      for (let k=0; k<6; k++) side(k%3===1?'maple':'oak',s*(3.53+k*2.91),bank+1.22+rnd(),BANK_HEIGHT,.68+rnd()*.52,rnd()*3);
+      side('home_'+color,s*5.17,bank+5.4,BANK_HEIGHT,2.03,Math.PI+s*.32);
+      side('turret_'+color,s*11.67,bank+6.2,BANK_HEIGHT,2);
+      // Low parterres around the guilds. Leave the rail axes and roll zone open.
+      for (const along of [4.13, 5.44, 6.75]) side('roses',s*along,8.49,.124,.89);
+      side('lamp',s*3.27,8.28,.124,.59);
+    }
+    side('fir',7.96,5.09,.12,.5);
+    side('oak',5.11,7.48,.12,.51);
+    side('roses',5.47,4.91,.12,.85,Math.PI*.25);
+    side('keep_'+color,0,bank+17,BANK_HEIGHT,3.9,Math.PI);
+  });
+
+  for(let i=0; i<226; i++){
     const a = rnd() * Math.PI * 2;
-    const rad = 55 + rnd() * 40;
-    c.position.set(Math.cos(a) * rad, 22 + rnd() * 8, Math.sin(a) * rad);
-    c.userData.drift = 0.25 + rnd() * 0.3;
-    scene.add(c);
-    clouds.push(c);
+    const r = 31 + rnd() * 41;
+    const x = Math.cos(a)*r, z = Math.sin(a)*r;
+    if (Math.min(Math.abs(x),Math.abs(z)) < 4 || Math.max(Math.abs(x),Math.abs(z)) < bank + 6) continue;
+    put(i%7 === 0 ? 'maple' : i%4 === 0 ? 'oak' : 'fir',x,BANK_HEIGHT,z,rnd()*6,1.05+rnd()*1.4);
   }
-  return clouds;
+  for (let i=0; i<40; i++) {
+    const a = 2*Math.PI*i/40, r = 66 + rnd()*25;
+    put('peak',Math.cos(a)*r,BANK_HEIGHT,Math.sin(a)*r,a,5+rnd()*9);
+  }
+  // One draw per finish for a whole batch, preserving the library materials.
+  await Promise.all([...batches].map(async ([name, placements]) => {
+    const source = await realmModel(name);
+    source.updateMatrixWorld(true);
+    source.traverse(part => {
+      if (!(part instanceof THREE.Mesh)) return;
+      const batch = new THREE.InstancedMesh(part.geometry,part.material,placements.length);
+      placements.forEach((matrix,i) => batch.setMatrixAt(i,matrix.clone().multiply(part.matrixWorld)));
+      batch.castShadow = name !== 'peak';
+      batch.receiveShadow = true;
+      if (!['peak', 'roses'].includes(name)) batch.layers.enable(REFLECTION_LAYER);
+      scene.add(batch);
+    });
+  }));
+  const cloud = await realmModel('cloud');
+  const clouds = Array.from({length:12}, (_,i) => {
+    const o = cloud.clone();
+    const a = i * Math.PI / 6;
+    o.scale.setScalar(3+rnd()*3);
+    o.position.set(Math.cos(a)*69,22+rnd()*8,Math.sin(a)*69);
+    o.userData.drift=.25+rnd()*.3;
+    scene.add(o);
+    return o;
+  });
+  const butterflies = gardenFlight(scene);
+  const update = (t: number, dt: number) => {
+    butterflies(t);
+    updateRiver(t);
+    for (const c of clouds) {
+      c.position.x += (c.userData.drift as number) * dt;
+      if (c.position.x > 110) c.position.x = -110;
+    }
+  };
+  return Object.assign(update, { dispose: updateRiver.dispose });
 }

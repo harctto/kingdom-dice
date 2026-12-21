@@ -1,11 +1,19 @@
 import { AVATAR_COUNT, CODE_LENGTH, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX } from '../../shared/constants.ts';
 import type { ClientMsg, PlayerInfo, ServerMsg } from '../../shared/protocol.ts';
 import { h, toast } from './dom.ts';
+import { seatStyle } from './game/layout.ts';
+import { icon } from './game/icons.ts';
 import { LANGS, getLang, setLang, t } from './i18n.ts';
 
 type RoomMsg = Extract<ServerMsg, { t: 'room' }>;
 
 const AVATAR_COLORS = ['#f2c14e', '#e5534b', '#4aa3df', '#2fbf71', '#b07cf0', '#f08a4b', '#5fd0c4', '#e87fb4'];
+
+function portrait(p: PlayerInfo): HTMLElement {
+  const st = seatStyle(p.id);
+  return h('span', { class: 'seat-portrait', style: `--c:${st.css}` },
+    h('img', { src: `assets/realm/${st.character}.webp`, alt: '', draggable: 'false' }), avatarDot(p.avatar));
+}
 
 const NAME_KEY = 'monopoly.name';
 const AVATAR_KEY = 'monopoly.avatar';
@@ -30,7 +38,7 @@ export function langPicker(): HTMLElement {
   const sel = h('select', { class: 'lang-select', 'aria-label': t('hud.language') });
   for (const l of LANGS) sel.append(h('option', { value: l.code, selected: l.code === getLang() }, l.label));
   sel.addEventListener('change', () => setLang(sel.value as (typeof LANGS)[number]['code']));
-  return h('div', { class: 'lang-corner' }, h('span', { 'aria-hidden': 'true' }, '🌐'), sel);
+  return h('div', { class: 'lang-corner' }, icon('globe'), sel);
 }
 
 // ---------- เมนูหลัก ----------
@@ -43,7 +51,7 @@ export function renderMenu(send: (m: ClientMsg) => void, inviteCode: string | nu
   const drawPicker = () => {
     picker.replaceChildren(
       ...Array.from({ length: AVATAR_COUNT }, (_, i) => {
-        const b = h('button', { class: 'avatar', type: 'button', 'aria-pressed': i === avatar, 'aria-label': `${t('menu.avatar')} ${i + 1}`, style: `background:${AVATAR_COLORS[i]}` }, String(i + 1));
+        const b = h('button', { class: 'avatar', type: 'button', 'aria-pressed': String(i === avatar), 'aria-label': `${t('menu.avatar')} ${i + 1}`, style: `background:${AVATAR_COLORS[i]}` }, String(i + 1));
         b.addEventListener('click', () => {
           avatar = i;
           drawPicker();
@@ -65,10 +73,10 @@ export function renderMenu(send: (m: ClientMsg) => void, inviteCode: string | nu
   const codeInput = h('input', { type: 'text', class: 'code', maxlength: CODE_LENGTH, placeholder: t('menu.code'), autocomplete: 'off', 'aria-label': t('menu.code') });
   if (inviteCode) codeInput.value = inviteCode;
 
-  const quick = h('button', { class: inviteCode ? '' : 'primary', type: 'button', disabled: !connected }, t('menu.quick'));
+  const quick = h('button', { class: inviteCode ? '' : 'primary', type: 'button', disabled: !connected }, icon('dice'), t('menu.quick'));
   quick.addEventListener('click', () => send({ t: 'join', mode: 'quick', ...identity() }));
 
-  const create = h('button', { type: 'button', disabled: !connected }, t('menu.create'));
+  const create = h('button', { type: 'button', disabled: !connected }, icon('castle'), t('menu.create'));
   create.addEventListener('click', () => send({ t: 'join', mode: 'create', ...identity(), opts: { seats: MAX_PLAYERS, isPublic: publicBox.checked } }));
 
   const joinCode = () => {
@@ -84,14 +92,14 @@ export function renderMenu(send: (m: ClientMsg) => void, inviteCode: string | nu
 
   return h(
     'main',
-    { class: 'card' },
+    { class: 'card menu' },
     langPicker(),
-    h('div', { class: 'stack' }, h('h1', {}, 'Kingdom Dice'), h('p', { class: 'sub' }, connected ? t('menu.sub') : t('menu.connecting'))),
+    h('header', {}, h('div', { class: 'crest' }, icon('crown')), h('h1', {}, 'Kingdom Dice'), h('p', { class: 'sub' }, connected ? t('menu.sub') : t('menu.connecting'))),
     h('label', { class: 'field', for: 'name' }, t('menu.name'), nameInput),
     h('div', { class: 'field' }, t('menu.avatar'), picker),
     inviteCode ? join : quick,
     h('hr', { class: 'divider' }),
-    h('div', { class: 'stack' }, h('label', { class: 'row', for: 'public' }, publicBox, t('menu.public')), create),
+    h('div', { class: 'stack' }, create, h('label', { class: 'row', for: 'public' }, publicBox, t('menu.public'))),
     h('hr', { class: 'divider' }),
     inviteCode ? quick : h('div', { class: 'row' }, h('div', { class: 'grow' }, codeInput), join),
   );
@@ -106,7 +114,7 @@ export function renderMatchLobby(v: RoomView): HTMLElement {
       h(
         'li',
         { class: `seat${p.connected ? '' : ' offline'}` },
-        avatarDot(p.avatar),
+        portrait(p),
         h('span', { class: 'name' }, p.name, p.id === me ? h('span', { class: 'you' }, ` ${t('lobby.you')}`) : null),
         p.bot ? h('span', { class: 'tag' }, t('lobby.bot')) : null,
         !p.connected && !p.bot ? h('span', { class: 'tag' }, t('lobby.waiting')) : null,
@@ -150,8 +158,8 @@ export function renderLobby(v: RoomView): HTMLElement {
       h(
         'li',
         { class: `seat${p.connected ? '' : ' offline'}` },
-        avatarDot(p.avatar),
-        h('span', { class: 'name' }, p.id === room.host ? '👑 ' : '', p.name, p.id === me ? h('span', { class: 'you' }, ` ${t('lobby.you')}`) : null),
+        portrait(p),
+        h('span', { class: 'name' }, p.id === room.host ? icon('crown', 'ic-inline') : null, p.name, p.id === me ? h('span', { class: 'you' }, ` ${t('lobby.you')}`) : null),
         p.bot ? h('span', { class: 'tag' }, t('lobby.bot')) : null,
         !p.connected ? h('span', { class: 'tag' }, t('lobby.reconnecting')) : null,
         p.ready ? h('span', { class: 'badge ready' }, t('lobby.ready')) : h('span', { class: 'badge' }, t('lobby.waiting')),

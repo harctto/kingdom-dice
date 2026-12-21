@@ -270,7 +270,11 @@ export function paintTile(i: number): THREE.CanvasTexture {
   const S = computeSizes();
 
   // กระดาษ + ลายเส้นละเอียด + กรอบสองชั้น
-  ctx.fillStyle = PARCHMENT;
+  const paper = ctx.createRadialGradient(cx, H * 0.38, 0, cx, H * 0.45, H * 0.72);
+  paper.addColorStop(0, '#fff3d4');
+  paper.addColorStop(0.62, PARCHMENT);
+  paper.addColorStop(1, '#c49c60');
+  ctx.fillStyle = paper;
   ctx.fillRect(0, 0, W, H);
   for (let k = 0; k < 220; k++) {
     ctx.fillStyle = `rgba(120,90,40,${Math.random() * 0.05})`;
@@ -280,13 +284,22 @@ export function paintTile(i: number): THREE.CanvasTexture {
   ctx.lineWidth = 8;
   ctx.strokeRect(4, 4, W - 8, H - 8);
   ctx.lineWidth = 2;
-  ctx.strokeStyle = 'rgba(36,22,10,0.55)';
+  ctx.strokeStyle = '#946330';
   ctx.strokeRect(14, 14, W - 28, H - 28);
+  ctx.fillStyle = '#80512a';
+  for (const a of [16, W - 16]) for (const b of [16, H - 16]) {
+    ctx.beginPath();
+    ctx.moveTo(a - 10, b);
+    ctx.lineTo(a, b - 10);
+    ctx.lineTo(a + 10, b);
+    ctx.lineTo(a, b + 10);
+    ctx.fill();
+  }
 
   const price = (p: number) => {
     ctx.font = font()(S.price);
     ctx.textAlign = 'center';
-    bold(ctx, `$${p}`, cx, H - 22, S.price, INK);
+    bold(ctx, `$${p}`, cx, H - 34, S.price, INK);
   };
   const name = (text: string, top: number, h: number, w = W - 2 * PAD - 12, color = INK) => drawText(ctx, text, cx, top, w, h, S.name, color);
 
@@ -294,10 +307,20 @@ export function paintTile(i: number): THREE.CanvasTexture {
     case 'property': {
       const band = Math.round(H * 0.2);
       ctx.fillStyle = GROUP_COLORS[sq.group!] ?? '#888';
-      ctx.fillRect(PAD, PAD, W - PAD * 2, band);
+      const badge = new Path2D(`M20 20 H${W - 20} V${band} L${cx} ${band + 24} L20 ${band}Z`);
+      ctx.fill(badge);
+      const silk = ctx.createLinearGradient(0, 20, 0, band + 24);
+      silk.addColorStop(0, '#fff6c633');
+      silk.addColorStop(0.55, '#ffffff00');
+      silk.addColorStop(1, '#25070055');
+      ctx.fillStyle = silk;
+      ctx.fill(badge);
       ctx.strokeStyle = INK;
       ctx.lineWidth = 4;
-      ctx.strokeRect(PAD, PAD, W - PAD * 2, band);
+      ctx.stroke(badge);
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = '#ffefabbb';
+      ctx.stroke(new Path2D(`M31 32 H${W - 31} V${band - 10} L${cx} ${band + 12} L31 ${band - 10}Z`));
       name(sqName(i), PAD + band + 6, H - band - 2 * PAD - 100);
       price(sq.price!);
       break;

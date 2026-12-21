@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -7,17 +8,23 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { SQUARES, groupSquares } from '../../../shared/board.ts';
-import type { DiceId, Group, GameState } from '../../../shared/types.ts';
-import { animationClips, characterModel, fit, hexModel, shadowed } from './assets.ts';
+import type { DiceId, Group, GameState, GameEvent } from '../../../shared/types.ts';
+import { animationClips, characterModel, fit, realmModel, shadowed } from './assets.ts';
 import { camFollow } from './camSetting.ts';
+import { BoardEffects } from './boardEffects.ts';
+import { diePlayback, dieThrow } from './diceMotion.ts';
 import { buildDie, loadDie } from './diceModels.ts';
 import { buildStation } from './stations.ts';
 import { blockadeBadge, buildBarrier, buildTrapModel, disposeTree, pickMat } from './squareMarks.ts';
 import { HALF, SC, SIDE_D, TILE_H, seatStyle, tilePlace } from './layout.ts';
 import { buildDecor, grassMaterial } from './decor.ts';
+import { courtInlay, groundShade, tokenBase } from './finishes.ts';
 import { paintTile, resetTileSizes } from './tileTexture.ts';
 
 const CHAR_HEIGHT = 1.4 * SC;
+const DIE_SIZE = .72 * SC;
+const COURT_Y = .124;
+const DIE_REST_Y = COURT_Y + .52 * DIE_SIZE;
 const WALK_MS = 300; // เวลาเดินต่อหนึ่งช่อง
 
 interface Piece {
@@ -121,11 +128,16 @@ const ease = (k: number) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) /
 export class GameScene {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
+  private readonly fx = new BoardEffects(this.scene);
   readonly camera: THREE.PerspectiveCamera;
   readonly controls: OrbitControls;
   onTileClick: (square: number) => void = () => {};
   onTileHover: (square: number | null, x: number, y: number) => void = () => {};
-  onStep: () => void = () => {};
+  onStep: (landing: boolean) => void = () => {};
+  onGate: (closed: boolean) => void = () => {};
+  onSnap: () => void = () => {};
+  onSteam: () => void = () => {};
+  onDieImpact: (strength: number, side: -1 | 1) => void = () => {};
   onJump: () => void = () => {};
   /** ราง 1 ท่อนหล่นถึงพื้น / รถไฟหล่นลงมา / รถไฟออกวิ่ง (ไว้ใส่เสียง) */
   onRailPlace: () => void = () => {};
@@ -143,6 +155,8 @@ export class GameScene {
   private pieces = new Map<number, Piece>();
   private dice: THREE.Object3D[] = [];
   private tweens = new Set<Tween>();
+  private amounts = new Map<HTMLElement, THREE.Vector3>();
+  private projection = new THREE.Vector3();
   private clips = new Map<string, THREE.AnimationClip>();
   private raf = 0;
   private last = performance.now();
@@ -171,7 +185,7 @@ export class GameScene {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1;
     host.prepend(this.renderer.domElement);
     this.renderer.domElement.className = 'game-canvas';
 
@@ -210,7 +224,6 @@ export class GameScene {
     });
     this.renderer.domElement.addEventListener('pointerleave', () => this.onTileHover(null, 0, 0));
     if (import.meta.env.DEV) (window as unknown as { __scene?: GameScene }).__scene = this; // ตัวช่วยดีบัก (dev เท่านั้น)
-    this.loop();
   }
 
   // ---------- setup ----------
@@ -227,28 +240,31 @@ export class GameScene {
     ]).catch(() => {});
     resetTileSizes();
     this.buildBoard();
-    this.buildDice();
-    await Promise.all([this.buildScenery(), ...playerIds.map((id, idx) => this.addPiece(id, idx))]);
+    await Promise.all([this.prepareDice(null), this.buildScenery(), ...playerIds.map((id, idx) => this.addPiece(id, idx))]);
+    this.setDiceStyle(null);
     this.addMarker(me);
+    this.loop();
   }
 
   private buildLights(): void {
-    this.scene.add(new THREE.HemisphereLight('#ffeed0', '#3f6a3a', 0.85));
-    const sun = new THREE.DirectionalLight('#ffe6b8', 2.9);
+    this.scene.add(new THREE.HemisphereLight('#e7efff', '#94704d', 0.82));
+    const sun = new THREE.DirectionalLight('#ffe6bd', 2.6);
     sun.position.set(11 * SC, 20 * SC, 9 * SC);
     sun.castShadow = true;
     sun.shadow.mapSize.set(window.innerWidth < 900 ? 2048 : 4096, window.innerWidth < 900 ? 2048 : 4096);
     sun.shadow.normalBias = 0.03;
+    sun.shadow.radius = 2.4;
     const s = 16 * SC;
     Object.assign(sun.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 1, far: 70 * SC });
+    sun.shadow.camera.updateProjectionMatrix();
     sun.shadow.bias = -0.0004;
     this.scene.add(sun);
     // แสงเติมโทนฟ้าจากฝั่งตรงข้าม ให้เงาไม่ทึบและสีภาพไม่แบน
-    const fill = new THREE.DirectionalLight('#9ec4ff', 0.75);
+    const fill = new THREE.DirectionalLight('#aecfff', 0.62);
     fill.position.set(-14, 9, -10);
     this.scene.add(fill);
-    const rim = new THREE.DirectionalLight('#ffb070', 0.5);
-    rim.position.set(-4, 6, 16);
+    const rim = new THREE.DirectionalLight('#ffd397', 0.88);
+    rim.position.set(-6, 3, -16);
     this.scene.add(rim);
   }
 
@@ -261,11 +277,11 @@ export class GameScene {
     try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      this.scene.environmentIntensity = 0.32;
+      this.scene.environmentIntensity = 0.4;
       pmrem.dispose();
 
       const size = this.renderer.getSize(new THREE.Vector2());
-      const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 8 });
+      const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: Math.min(4, this.renderer.capabilities.maxSamples) });
       const composer = new EffectComposer(this.renderer, target);
       composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.22, 0.5, 2.2);
@@ -280,11 +296,11 @@ export class GameScene {
             void main(){
               vec4 c = texture2D(tDiffuse, vUv);
               float l = dot(c.rgb, vec3(0.299, 0.587, 0.114));
-              c.rgb = mix(vec3(l), c.rgb, 1.16);              // อิ่มสีขึ้น
-              c.rgb = (c.rgb - 0.5) * 1.07 + 0.5;               // คอนทราสต์
-              c.rgb *= vec3(1.035, 1.0, 0.95);                  // โทนอุ่น
+              c.rgb = mix(vec3(l), c.rgb, 1.04);
+              c.rgb = (c.rgb - 0.5) * 1.045 + 0.5;
+              c.rgb += (1.0 - smoothstep(0.0, 0.6, l)) * vec3(0.012, 0.018, 0.04);
               float d = distance(vUv, vec2(0.5));
-              c.rgb *= 1.0 - smoothstep(0.42, 0.95, d) * 0.38;  // วิกเนตต์
+              c.rgb *= 1.0 - smoothstep(0.32, 0.78, d) * 0.32;
               gl_FragColor = vec4(c.rgb, c.a);
             }`,
         }),
@@ -307,7 +323,7 @@ export class GameScene {
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const m = new THREE.PointsMaterial({ color: '#ffe9a8', size: 0.14, transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true });
+    const m = new THREE.PointsMaterial({ color: '#ffe9a8', size: 0.085, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true });
     this.pollen = new THREE.Points(g, m);
     this.pollen.frustumCulled = false;
     this.scene.add(this.pollen);
@@ -315,28 +331,35 @@ export class GameScene {
 
   private buildBoard(): void {
     const slab = new THREE.Mesh(
-      new THREE.BoxGeometry(HALF * 2 + 0.9, 0.5, HALF * 2 + 0.9),
-      new THREE.MeshStandardMaterial({ color: '#5a3b22', roughness: 0.9 }),
+      new RoundedBoxGeometry(HALF * 2 + 0.9, 0.5, HALF * 2 + 0.9, 2, 0.095),
+      new THREE.MeshStandardMaterial({ color: '#48291c', roughness: 0.65 }),
     );
     slab.position.y = -0.15;
     slab.receiveShadow = true;
     slab.castShadow = true;
     this.scene.add(slab);
+    const brass = new THREE.MeshStandardMaterial({ color: '#d39b48', metalness: 0.52, roughness: 0.32 });
+    const trim = new THREE.Mesh(new RoundedBoxGeometry(HALF * 2 + 0.57, 0.06, HALF * 2 + 0.57, 1, 0.025), brass);
+    trim.position.y = 0.077;
+    trim.receiveShadow = true;
+    this.scene.add(trim);
 
     const inner = HALF * 2 - SIDE_D * 2;
     const lawn = new THREE.Mesh(new THREE.BoxGeometry(inner, 0.12, inner), grassMaterial(3));
     lawn.position.y = 0.06;
     lawn.receiveShadow = true;
-    this.scene.add(lawn);
+    this.scene.add(lawn, courtInlay(inner));
 
-    const baseMat = new THREE.MeshStandardMaterial({ color: '#b9ab86', roughness: 0.85 });
+    const baseMat = new THREE.MeshStandardMaterial({ color: '#ac7d42', roughness: 0.52, metalness: 0.24 });
+    const bases = new Map<number, THREE.BufferGeometry>();
     SQUARES.forEach((_, i) => {
       const p = tilePlace(i);
       const g = new THREE.Group();
       g.position.set(p.x, 0, p.z);
       g.rotation.y = p.rot;
 
-      const base = new THREE.Mesh(new THREE.BoxGeometry(p.w - 0.04, TILE_H, p.d - 0.04), baseMat);
+      if (!bases.has(p.w)) bases.set(p.w, new RoundedBoxGeometry(p.w - 0.04, TILE_H, p.d - 0.04, 1, 0.04));
+      const base = new THREE.Mesh(bases.get(p.w), baseMat);
       base.position.y = TILE_H / 2;
       base.receiveShadow = true;
       base.castShadow = true;
@@ -363,23 +386,23 @@ export class GameScene {
   }
 
   private async buildScenery(): Promise<void> {
-    // หมู่บ้านกลางบอร์ด: อาคาร 4 หลังที่มุมในสนาม (บ่อน้ำ/โรงตีเหล็ก/บ้านเขียว/เต็นท์ตรงกลางด้านถูกลบออกตามคำขอ)
-    const inner = HALF - SIDE_D - 2.0;
-    const village: [string, number, number, number][] = [
-      ['building_church_blue', -inner, -inner, 0.7],
-      ['building_tavern_red', inner, -inner, -0.7],
-      ['building_windmill_green', -inner, inner, 2.4],
-      ['building_market_yellow', inner, inner, -2.4],
+    // Four guilds frame the dice court without occupying the curved rail paths.
+    const village: [string, number, number, number, number][] = [
+      ['keep_blue', -6.52, -6.37, .47, 3.35],
+      ['orrery', 6.58, -6.39, -.49, 2.98],
+      ['mill', -6.55, 6.42, .35, 3.2],
+      ['market', 6.61, 6.52, -.72, 2.74],
     ];
-    await Promise.all(
-      village.map(async ([name, x, z, rot]) => {
-        const m = fit(await hexModel(name), 2.5 * SC);
-        m.position.set(x, 0.12, z);
-        m.rotation.y = rot;
-        shadowed(m);
-        this.scene.add(m);
-      }),
-    );
+    await Promise.all(village.map(async ([name, x, z, rot, size]) => {
+      const model = fit(await realmModel(name), size);
+      model.position.set(x, .12, z);
+      model.rotation.y = rot;
+      if (name === 'mill') this.sails = model.getObjectByName('millSails');
+      if (name === 'orrery') this.rings = model.getObjectByName('starRings');
+      shadowed(model);
+      model.add(groundShade(size * 1.54));
+      this.scene.add(model);
+    }));
 
     // สถานีรถไฟเล็ก ๆ หน้าช่องทางรถไฟแต่ละช่อง: วางเยื้องไปข้างแนวรางกลางช่อง (ไม่บังรางที่เสกตอนนั่งรถ) หันประตูเข้าหาราง
     for (const [sq, side] of [[5, 1], [15, -1], [25, 1], [35, -1]] as const) {
@@ -387,77 +410,51 @@ export class GameScene {
       const n = Math.abs(p.z) > Math.abs(p.x) ? new THREE.Vector3(0, 0, -Math.sign(p.z)) : new THREE.Vector3(-Math.sign(p.x), 0, 0); // ทิศเข้ากลางบอร์ด
       const lateral = new THREE.Vector3(-n.z, 0, n.x).multiplyScalar(side);
       const st = buildStation(sq);
+      st.add(groundShade(2.65, 1.95));
       st.scale.setScalar(1.25);
       st.position.set(p.x, 0.12, p.z).addScaledVector(n, p.d / 2 + 1.05).addScaledVector(lateral, 1.65);
       st.rotation.y = Math.atan2(-lateral.x, -lateral.z);
       this.scene.add(st);
     }
 
-    this.clouds = await buildDecor(this.scene);
+    this.updateDecor = await buildDecor(this.scene);
   }
-  private clouds: THREE.Object3D[] = [];
+  private updateDecor?: Awaited<ReturnType<typeof buildDecor>>;
+  private sails?: THREE.Object3D;
+  private rings?: THREE.Object3D;
+  private sceneTime = 0;
 
   private diceSets = new Map<string, THREE.Object3D[]>();
   private diceStyle: DiceId | null | undefined = undefined;
 
-  private buildDice(): void {
-    this.setDiceStyle(null);
-  }
-
-  /** เปลี่ยนโมเดลลูกเต๋าเป็นของผู้เล่นที่กำลังทอย (null = ลูกเต๋าธรรมดา). แต่ละแบบสร้างครั้งเดียวแล้วแคช สลับเข้า-ออกฉาก */
   setDiceStyle(id: DiceId | null): void {
-    const key = id ?? 'plain';
-    if (this.diceStyle === id && this.dice.length && this.dice === this.diceSets.get(key)) return;
+    if (this.diceStyle === id) return;
+    const next = this.diceSets.get(id ?? 'plain') ?? this.diceSets.get('plain')!;
+    const shown = this.dice[0]?.visible ?? false;
     this.diceStyle = id;
-    const was = this.dice[0];
-    const shown = was?.visible ?? false;
-    for (const d of this.dice) this.scene.remove(d);
-    this.dice = this.diceSet(id);
-    for (const d of this.dice) {
-      d.visible = shown;
-      this.scene.add(d);
+    for (const die of this.dice) this.scene.remove(die);
+    this.dice = next;
+    for (const die of this.dice) {
+      die.visible = shown;
+      this.scene.add(die);
     }
   }
 
-  /** โหลดโมเดลลูกเต๋าของผู้เล่นทุกคนไว้ก่อนเริ่มทอย (ไม่ให้สลับโมเดลกลางแอนิเมชัน) */
-  preloadDice(ids: readonly DiceId[]): void {
-    for (const id of ids) this.diceSet(id);
+  async preloadDice(ids: readonly DiceId[]): Promise<void> {
+    await Promise.all([...new Set(ids)].map(id => this.prepareDice(id)));
   }
 
-  /** ชุดลูกเต๋า 2 ลูกของแบบนี้: เริ่มด้วยลูกที่สร้างด้วยโค้ด แล้วแทนด้วยโมเดล Blender เมื่อโหลดเสร็จ */
-  private diceSet(id: DiceId | null): THREE.Object3D[] {
+  private async prepareDice(id: DiceId | null): Promise<void> {
     const key = id ?? 'plain';
-    const hit = this.diceSets.get(key);
-    if (hit) return hit;
-    const size = 0.72 * SC;
-    const place = (d: THREE.Object3D, k: number) => {
-      d.position.set((k === 0 ? -0.8 : 0.8) * SC, 0.12 + 0.35 * SC, 0.2 * SC);
-      return d;
-    };
-    const set = [0, 1].map((k) => place(buildDie(id, size), k));
+    if (this.diceSets.has(key)) return;
+    const size = DIE_SIZE;
+    const model = await loadDie(id, size).catch((error) => {
+      console.warn('Unable to load die', key, error);
+      return buildDie(id, size);
+    });
+    const set = [model, model.clone()];
+    set.forEach((die, i) => die.position.set((i ? .8 : -.8) * SC, DIE_REST_Y, .2 * SC));
     this.diceSets.set(key, set);
-    if (id) {
-      void Promise.all([loadDie(id, size), loadDie(id, size)])
-        .then((models) => {
-          if (this.disposed) return;
-          const fresh = models.map((m, k) => {
-            const old = set[k]!;
-            m.position.copy(old.position);
-            m.quaternion.copy(old.quaternion);
-            m.visible = old.visible;
-            return m;
-          });
-          this.diceSets.set(key, fresh);
-          // กำลังแสดงชุดเดิมอยู่และยังไม่ได้ทอย → สลับทันที; ถ้ากำลังทอยอยู่ ไว้สลับตอนเรียก setDiceStyle ครั้งหน้า
-          if (this.dice === set && !set[0]!.visible) {
-            for (const d of set) this.scene.remove(d);
-            this.dice = fresh;
-            for (const d of fresh) this.scene.add(d);
-          }
-        })
-        .catch((e: unknown) => console.warn('dice model failed', id, e));
-    }
-    return set;
   }
 
   private async addPiece(id: number, idx: number): Promise<void> {
@@ -466,9 +463,10 @@ export class GameScene {
     const box = new THREE.Box3().setFromObject(model);
     const k = CHAR_HEIGHT / (box.max.y - box.min.y);
     model.scale.setScalar(k);
+    model.position.y += 0.12;
     shadowed(model);
     const root = new THREE.Group();
-    root.add(model);
+    root.add(tokenBase(style.css), model);
     const mixer = new THREE.AnimationMixer(model);
     const actions = new Map<string, THREE.AnimationAction>();
     for (const name of ['Idle_A', 'Walking_B', 'Jump_Full_Short', 'Cheering', 'Hit_A', 'Death_A', 'Sit_Floor_Idle', 'Interact', 'Waving']) {
@@ -534,48 +532,45 @@ export class GameScene {
   }
 
   // ---------- animations used by the view ----------
-  /** ms = ความยาวการหมุน (ปกติ 850; การ์ดล้มละลายใช้นานกว่าให้ลุ้น: หมุน/เด้งเพิ่มตามสัดส่วน) */
+  /** Keep the existing turn and fate-card timing, playing the latter in slow motion. */
   async rollDice(a: number, b: number, ms = 850): Promise<void> {
-    const f = ms / 850;
-    const tops: Record<number, [number, number, number]> = {
-      1: [0, 0, 0],
-      6: [Math.PI, 0, 0],
-      3: [0, 0, Math.PI / 2],
-      4: [0, 0, -Math.PI / 2],
-      2: [-Math.PI / 2, 0, 0],
-      5: [Math.PI / 2, 0, 0],
-    };
-    const finals = [a, b].map((v, k) => {
-      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(...tops[v]!));
-      const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * 6.28);
-      return { q: yaw.multiply(q), x: ((k === 0 ? -0.9 : 0.9) + (Math.random() - 0.5) * 0.5) * SC, z: (Math.random() - 0.5) * 1.2 * SC };
+    const moves = ([-1, 1] as const).map(side => {
+      const motion = dieThrow(side < 0 ? a : b, side, DIE_SIZE, COURT_Y);
+      return diePlayback(motion, ms, strength => this.onDieImpact(strength, side));
     });
-    this.dice.forEach((d) => (d.visible = true));
-    const spin = [new THREE.Vector3(1, 0.6, 0.3).normalize(), new THREE.Vector3(0.3, 1, 0.7).normalize()];
-    await this.tween(ms, (k) => {
-      this.dice.forEach((d, n) => {
-        const fin = finals[n]!;
-        const bounce = Math.abs(Math.sin(k * Math.PI * 2.6 * f)) * (1 - k) * 2.4 * SC;
-        d.position.set(fin.x * ease(k) + (1 - ease(k)) * (n === 0 ? -3 : 3) * SC, 0.12 + 0.35 * SC + bounce, fin.z * ease(k) + (1 - ease(k)) * -2 * SC);
-        const tumble = new THREE.Quaternion().setFromAxisAngle(spin[n]!, (1 - k) * Math.PI * 9 * f);
-        d.quaternion.copy(fin.q).premultiply(tumble);
-      });
+    const dice = this.dice;
+    dice.forEach((die, i) => {
+      moves[i]!(die, 0);
+      die.visible = true;
     });
-    this.dice.forEach((d, n) => d.quaternion.copy(finals[n]!.q));
+    await this.tween(ms, k => dice.forEach((die, i) => moves[i]!(die, k)));
+    for (const die of dice) {
+      const at = die.position.clone().setY(COURT_Y);
+      this.fx.pulse(at, a === b ? '#ffd456' : '#fbebbd', a === b ? 1.45 : .86, 360);
+      if (a === b) this.fx.burst(at, 'spark', '#ffcc55', .75);
+    }
   }
 
   /** เดินไปตามช่องที่กำหนด (ทีละช่อง) */
   async walk(id: number, path: number[]): Promise<void> {
     const p = this.pieces.get(id);
     if (!p) return;
-    this.play(p, 'Walking_B');
-    for (const sq of path) {
-      this.onStep();
+    const stepColor = seatStyle(id).css;
+    this.play(p, 'Walking_B', { fade: .09 });
+    p.actions.get('Walking_B')?.setDuration(2 * WALK_MS / 1000);
+    for (const [index, sq] of path.entries()) {
       const from = p.root.position.clone();
       const to = this.slotPos(sq, p.slot);
       const dir = to.clone().sub(from);
       if (dir.lengthSq() > 1e-4) p.root.rotation.y = Math.atan2(dir.x, dir.z);
-      await this.tween(WALK_MS, (k) => p.root.position.lerpVectors(from, to, k));
+      const lastStep = index === path.length - 1;
+      this.fx.pulse(to, stepColor, .83, WALK_MS + 100);
+      await this.tween(WALK_MS, k => {
+        p.root.position.lerpVectors(from, to, k - .027 * Math.sin(2 * Math.PI * k));
+        p.root.position.y += .095 * Math.sin(k * Math.PI);
+      });
+      this.onStep(lastStep);
+      this.fx.step(to, stepColor, lastStep);
       p.square = sq;
     }
     this.faceCenter(p);
@@ -586,6 +581,7 @@ export class GameScene {
   async jump(id: number, square: number): Promise<void> {
     const p = this.pieces.get(id);
     if (!p) return;
+    this.fx.pulse(p.root.position, seatStyle(id).css);
     this.onJump();
     this.play(p, 'Jump_Full_Short', { once: true });
     const from = p.root.position.clone();
@@ -598,6 +594,8 @@ export class GameScene {
     });
     p.square = square;
     p.root.position.y = TILE_H;
+    this.onStep(true);
+    this.fx.step(to, seatStyle(id).css, true);
     this.faceCenter(p);
     this.play(p, 'Idle_A');
   }
@@ -640,6 +638,15 @@ export class GameScene {
     boiler.rotation.x = Math.PI / 2;
     const front = add(new THREE.CylinderGeometry(0.37, 0.37, 0.08, 20), m.trim, 0, 0.78, 1.22);
     front.rotation.x = Math.PI / 2;
+    for (const z of [0.08, 0.7, 1.14]) {
+      add(new THREE.TorusGeometry(0.36, 0.025, 6, 20), m.trim, 0, 0.78, z);
+    }
+    add(new THREE.CylinderGeometry(0.28, 0.28, 0.04, 20), m.dark, 0, 0.78, 1.27).rotation.x = Math.PI / 2;
+    add(new THREE.SphereGeometry(0.13, 12, 8), m.trim, 0, 0.78, 1.3);
+    for (const x of [-0.43, 0.43]) {
+      add(new THREE.BoxGeometry(0.04, 0.48, 0.54), m.trim, x, 1.04, -0.45);
+      add(new THREE.BoxGeometry(0.055, 0.38, 0.44), m.dark, x, 1.04, -0.45);
+    }
     add(new THREE.CylinderGeometry(0.11, 0.15, 0.5, 14), m.dark, 0, 1.3, 0.95);
     add(new THREE.CylinderGeometry(0.2, 0.11, 0.1, 14), m.trim, 0, 1.58, 0.95);
     add(new THREE.SphereGeometry(0.16, 12, 8), m.trim, 0, 1.18, 0.4);
@@ -738,6 +745,7 @@ export class GameScene {
         g.position.y = SKY * (1 - bounce(u));
         if (u >= 1 && !landed.has(i)) {
           landed.add(i);
+          this.fx.burst(g.position, 'spark', '#ffaf50', .33);
           this.onRailPlace();
         }
       });
@@ -751,6 +759,7 @@ export class GameScene {
     train.root.rotation.y = curYaw;
     this.scene.add(train.root);
     await this.tween(450, (k) => (train.root.position.y = RAIL_Y + SKY * 0.6 * (1 - bounce(k))));
+    this.fx.burst(train.root.position, 'dust', '#cfb590', 1.7);
     this.onTrainArrive();
     await this.wait(250);
 
@@ -784,9 +793,10 @@ export class GameScene {
         const mat = new THREE.MeshBasicMaterial({ color: '#f1efe9', transparent: true, opacity: 0.85, depthWrite: false });
         const puff = new THREE.Mesh(puffGeo, mat);
         puff.position.copy(train.chimney).multiplyScalar(trainScale).applyAxisAngle(new THREE.Vector3(0, 1, 0), curYaw).add(train.root.position);
+        const base = puff.position.clone();
         this.scene.add(puff);
         void this.tween(1000, (k) => {
-          puff.position.y += 0.02;
+          puff.position.set(base.x + .6 * k, base.y + 2.2 * k, base.z - .28 * k);
           puff.scale.setScalar(1 + k * 2.2);
           mat.opacity = 0.85 * (1 - k);
         }).then(() => {
@@ -812,7 +822,8 @@ export class GameScene {
         last = u;
         for (const w of train.wheels) w.rotation.x += turn;
         if (k * ride >= nextPuff) {
-          nextPuff = k * ride + 130;
+          nextPuff = k * ride + 125 + 210 * Math.abs(2 * k - 1);
+          this.onSteam();
           smoke();
         }
       });
@@ -826,6 +837,8 @@ export class GameScene {
       piece.root.rotation.y = Math.atan2(toOut.x, toOut.z);
       await this.wait(200);
       await hop(() => out, 800, 1.8 * SC);
+      this.onStep(true);
+      this.fx.step(out, seatStyle(id).css, true);
       piece.square = to;
       this.faceCenter(piece);
       this.play(piece, 'Idle_A');
@@ -860,25 +873,53 @@ export class GameScene {
     if (!p) return;
     this.play(p, name, { once: true });
     await this.wait(ms);
-    if (name !== 'Death_A') this.play(p, 'Idle_A');
+    if (name !== 'Death_A' && p.current === name) this.play(p, 'Idle_A');
   }
 
-  setJail(id: number, jailed: boolean): void {
+  eventEffects(e: GameEvent): void {
+    this.fx.cue(e, id => this.pieces.get(id)?.root.position.clone() ?? this.slotPos(0, 0));
+  }
+
+  setJail(id: number, jailed: boolean, animate = true): void {
     const p = this.pieces.get(id);
-    if (p) this.play(p, jailed ? 'Sit_Floor_Idle' : 'Idle_A');
+    if (!p) return;
+    this.play(p, jailed ? 'Sit_Floor_Idle' : 'Idle_A');
+    this.fx.prison(id, p.root.position, jailed, animate, () => this.onGate(jailed));
   }
 
   /** ลอยข้อความ (เช่น +$200) เหนือช่อง */
-  floatText(text: string, square: number, color = '#fff'): void {
-    const v = this.slotPos(square, 0).add(new THREE.Vector3(0, 2.2, 0)).project(this.camera);
+  floatText(text: string, square: number, color = '#fff', player?: number): void {
+    const anchor = player === undefined ? undefined : this.pieces.get(player)?.root.position;
+    const p = tilePlace(square);
+    const world = anchor?.clone() ?? new THREE.Vector3(p.x, TILE_H, p.z);
+    world.y += 2.12;
     const el = document.createElement('div');
     el.className = 'float-text';
     el.textContent = text;
     el.style.color = color;
-    el.style.left = `${((v.x + 1) / 2) * 100}%`;
-    el.style.top = `${((1 - v.y) / 2) * 100}%`;
     this.host.append(el);
-    setTimeout(() => el.remove(), 1500);
+    this.amounts.set(el, world);
+    this.projectAmounts();
+    el.addEventListener('animationend', () => {
+      el.remove();
+      this.amounts.delete(el);
+    }, { once: true });
+  }
+
+  private projectAmounts(): void {
+    const occupied: { x: number; y: number }[] = [];
+    const w = this.renderer.domElement.clientWidth, h = this.renderer.domElement.clientHeight;
+    for (const [el, point] of this.amounts) {
+      const v = this.projection.copy(point).project(this.camera);
+      el.hidden = v.z > 1 || v.z < -1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05;
+      if (el.hidden) continue;
+      const x = Math.max(48, Math.min(w - 48, (v.x + 1) * w / 2));
+      let y = (1 - v.y) * h / 2;
+      while (occupied.some(p => Math.abs(p.x - x) < 94 && Math.abs(p.y - y) < 34)) y -= 36;
+      occupied.push({ x, y });
+      el.style.left = x + 'px';
+      el.style.top = y + 'px';
+    }
   }
 
   // ---------- sync with game state ----------
@@ -914,7 +955,7 @@ export class GameScene {
           tint.rotation.x = -Math.PI / 2;
           tint.position.y = TILE_H + 0.009;
           mark.add(tint);
-          const bar = new THREE.Mesh(new THREE.BoxGeometry(p.w - 0.1, 0.08, 0.4), new THREE.MeshStandardMaterial({ color: css, emissive: css, emissiveIntensity: 0.55, roughness: 0.4 }));
+          const bar = new THREE.Mesh(new RoundedBoxGeometry(p.w - 0.1, 0.08, 0.32, 1, 0.035), new THREE.MeshStandardMaterial({ color: css, emissive: css, emissiveIntensity: 0.32, roughness: 0.32 }));
           bar.position.set(0, TILE_H + 0.04, p.d / 2 - 0.26);
           bar.castShadow = true;
           mark.add(bar);
@@ -922,7 +963,7 @@ export class GameScene {
           this.marks.set(i, mark);
         }
         if (wantFlag && !this.flags.has(i)) {
-          const f = fit(await hexModel(wantFlag), 1.5);
+          const f = fit(await realmModel(wantFlag), 0.95);
           f.userData.kind = wantFlag;
           const p = tilePlace(i);
           f.position.set(0, TILE_H + 0.07, p.d / 2 - 0.26);
@@ -947,19 +988,21 @@ export class GameScene {
         const p = tilePlace(i);
         const list: THREE.Object3D[] = [];
         if (pr.houses === 5) {
-          const h = fit(await hexModel(`building_castle_${color}`), 1.3);
+          const h = fit(await realmModel(`keep_${color}`), 1.3);
           h.position.set(0, TILE_H, -p.d / 2 + 0.65);
           list.push(h);
         } else {
+          const spacing = Math.min(.62, (p.w - .14) / pr.houses);
           for (let n = 0; n < pr.houses; n++) {
-            const h = fit(await hexModel(`building_home_A_${color}`), 0.56);
-            h.position.set(-0.66 + n * 0.44, TILE_H, -p.d / 2 + 0.5);
+            const h = fit(await realmModel(`home_${color}`), spacing - .04);
+            h.position.set((n - (pr.houses - 1) / 2) * spacing, TILE_H, -p.d / 2 + 0.5);
             list.push(h);
           }
         }
         for (const h of list) {
           h.userData.kind = kind;
           shadowed(h);
+          h.add(groundShade(pr.houses === 5 ? 1.65 : 0.72));
           tile.add(h);
           if (animate) {
             const s = h.scale.x;
@@ -981,7 +1024,7 @@ export class GameScene {
         piece.square = pl.pos;
         piece.root.position.copy(this.slotPos(pl.pos, piece.slot));
         this.faceCenter(piece);
-        this.play(piece, pl.inJail ? 'Sit_Floor_Idle' : 'Idle_A');
+        this.setJail(pl.id, pl.inJail && !pl.bankrupt, false);
       });
     }
   }
@@ -1032,7 +1075,10 @@ export class GameScene {
 
   hidePiece(id: number): void {
     const p = this.pieces.get(id);
-    if (p) p.root.visible = false;
+    if (p) {
+      this.fx.prison(id, p.root.position, false, false, () => {});
+      p.root.visible = false;
+    }
   }
 
   /** โฟกัสกล้องไปที่ช่อง/ผู้เล่น (นุ่มนวล) */
@@ -1066,8 +1112,8 @@ export class GameScene {
     // จอแนวตั้ง: ถอยกล้องให้เห็นบอร์ดทั้งแผ่น
     this.camera.fov = w / h < 0.9 ? 58 : 42;
     this.camera.updateProjectionMatrix();
-    // จอกว้าง: เลื่อนภาพทั้งฉากขึ้น ~7% ให้แถวล่างของบอร์ดพ้นแผงปุ่มด้านล่าง
-    if (this.camera.aspect > 1.5) this.camera.setViewOffset(w, h, 0, Math.round(h * 0.1), w, h);
+    // Reserve space for the action bar, keeping the top row below the clock.
+    if (w > 1000 || w > h) this.camera.setViewOffset(w, h, 0, Math.round(h * 0.085), w, h);
     else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
     if (!this.userMoved) this.frame();
@@ -1077,11 +1123,12 @@ export class GameScene {
   private framePose(): { pos: THREE.Vector3; target: THREE.Vector3 } {
     const elev = (50 * Math.PI) / 180;
     const tan = Math.tan((this.camera.fov * Math.PI) / 360);
-    const needH = 2 * HALF * Math.sin(elev) * (this.camera.aspect > 1.5 ? 1.5 : 1.45); // เผื่อพื้นที่ HUD + แผงซ้าย/ขวา
-    const needW = 2 * HALF * 1.08;
-    const d = Math.max(needH / (2 * tan), needW / (2 * tan * this.camera.aspect));
-    // เลื่อนจุดมองไปข้างหน้าเล็กน้อย → บอร์ดขยับขึ้น พ้นแผงปุ่มด้านล่าง
-    const shift = this.camera.aspect > 1.5 ? 0 : Math.min(3.4 * SC, d * 0.1); // จอกว้าง: เลื่อนภาพด้วย view offset แทน (ดู resize)
+    const portrait = !this.camera.view?.enabled;
+    const needH = HALF * Math.sin(elev) * 1.57 / tan;
+    // The near corners project wider than the middle of the board.
+    const needW = (HALF + 0.65) / (tan * this.camera.aspect) + HALF * Math.cos(elev);
+    const d = Math.max(needH, needW);
+    const shift = portrait ? 0.6 : 0;
     return { pos: new THREE.Vector3(0, Math.sin(elev) * d, Math.cos(elev) * d + shift), target: new THREE.Vector3(0, 0, shift) };
   }
 
@@ -1117,7 +1164,7 @@ export class GameScene {
     const dir = this.camera.position.clone().sub(this.controls.target).normalize();
     dir.y = Math.max(dir.y, 0.7);
     const target = new THREE.Vector3(0, 0.3, 0);
-    await this.flyTo(target.clone().add(dir.normalize().multiplyScalar(12.5 * SC)), target, 300);
+    await this.flyTo(target.clone().add(dir.normalize().multiplyScalar(8.4 * SC)), target, 300);
     await action();
   }
 
@@ -1175,12 +1222,14 @@ export class GameScene {
   setTurn(id: number | null): void {
     const piece = id === null ? undefined : this.pieces.get(id);
     if (this.turnMark && this.turnMark.userData.id === id && this.turnMark.parent === piece?.root) return;
-    this.turnMark?.parent?.remove(this.turnMark);
+    if (this.turnMark) {
+      this.turnMark.removeFromParent();
+      disposeTree(this.turnMark);
+    }
     this.turnMark = null;
     if (!piece || id === null || !piece.root.visible) return;
     const color = new THREE.Color(seatStyle(id).css);
     const g = new THREE.Group();
-    // วงกลมทึบชัด ๆ สีผู้เล่น + พื้นในโปร่งบาง (ไม่มีขอบ ไม่ฟุ้ง)
     const flat = (geo: THREE.BufferGeometry, col: THREE.ColorRepresentation, opacity: number, y: number) => {
       const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, transparent: opacity < 1, opacity, depthWrite: false, toneMapped: false }));
       m.rotation.x = -Math.PI / 2;
@@ -1190,8 +1239,16 @@ export class GameScene {
     };
     const ring = flat(new THREE.RingGeometry(0.5 * SC, 0.68 * SC, 64), color, 1, 0.08);
     const fill = flat(new THREE.CircleGeometry(0.5 * SC, 64), color, 0.25, 0.075);
-    g.add(fill, ring);
-    g.userData = { id };
+    const bevel = flat(new THREE.RingGeometry(.71 * SC, .735 * SC, 48), '#ffe8a2', .93, .085);
+    const compass = new THREE.Group();
+    for (let i = 0; i < 4; i++) {
+      const gem = flat(new THREE.CircleGeometry(.105, 4), '#fff3ad', .98, .09);
+      gem.position.x = .729 * SC * Math.sin(i * Math.PI / 2);
+      gem.position.z = .729 * SC * Math.cos(i * Math.PI / 2);
+      compass.add(gem);
+    }
+    g.add(fill, ring, bevel, compass);
+    g.userData = { id, compass };
     piece.root.add(g);
     this.turnMark = g;
   }
@@ -1227,7 +1284,11 @@ export class GameScene {
           float band = 1.0 - smoothstep(0.16, 0.22, d);
           float ang = atan(p.y / h.y, p.x / h.x) / 6.28318;
           float head = pow(1.0 - fract(ang - uTime * 0.4), 6.0) + pow(1.0 - fract(ang - uTime * 0.4 + 0.5), 6.0);
-          float a = band * (0.6 + 0.4 * head);
+          vec2 edge = h - abs(p);
+          float corners = 1.0 - smoothstep(.31, .36, max(edge.x, edge.y));
+          float trim = 1.0 - smoothstep(.012, .034, abs(d - .10));
+          float a = band * (.25 + .55 * head) + .45 * trim + .35 * corners;
+          head += corners * .63;
           gl_FragColor = vec4(mix(uColor * 0.75, vec3(1.0, 0.96, 0.7), clamp(head, 0.0, 1.0)), min(a, 1.0));
         }`,
     });
@@ -1296,6 +1357,8 @@ export class GameScene {
     await this.tween(180, (k) => trap.scale.setScalar(0.01 + k));
     void this.react(victim, 'Hit_A', 1100);
     await this.tween(140, (k) => jaws.forEach((j, i) => (j.rotation.x = (i ? -1 : 1) * (1 - k) * 1.2)));
+    this.onSnap();
+    this.fx.burst(this.slotPos(square, 0), 'spark', '#ff624a');
     await this.wait(650);
     await this.tween(300, (k) => trap.scale.setScalar(1 - k * 0.99));
     trap.parent?.remove(trap);
@@ -1342,7 +1405,7 @@ export class GameScene {
     cone.position.y = CHAR_HEIGHT + 0.75;
     g.add(cone);
 
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.8, 40), new THREE.MeshBasicMaterial({ color: css, transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.56, 0.63, 48), new THREE.MeshBasicMaterial({ color: css, transparent: true, opacity: 0.9, side: THREE.DoubleSide }));
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.04;
     g.add(ring);
@@ -1351,12 +1414,16 @@ export class GameScene {
     c.width = 256;
     c.height = 96;
     const x = c.getContext('2d')!;
-    x.font = 'bold 64px Georgia, serif';
+    x.fillStyle = '#101d34';
+    x.strokeStyle = '#e5b353';
+    x.lineWidth = 6;
+    x.beginPath();
+    x.roundRect(17, 6, 222, 84, 22);
+    x.fill();
+    x.stroke();
+    x.font = '700 58px Cinzel, serif';
     x.textAlign = 'center';
     x.textBaseline = 'middle';
-    x.lineWidth = 12;
-    x.strokeStyle = '#1d1305';
-    x.strokeText('YOU', 128, 50);
     x.fillStyle = '#ffe9a8';
     x.fillText('YOU', 128, 50);
     const tex = new THREE.CanvasTexture(c);
@@ -1413,11 +1480,14 @@ export class GameScene {
     }
     const bb = this.blockMark?.obj.userData.badge as THREE.Sprite | undefined;
     if (bb) bb.position.y = (1.7 + 0.14 * Math.sin((now / 1000) * 3 + 1)) * SC;
-    for (const c of this.clouds) {
-      c.position.x += (c.userData.drift as number) * dt;
-      if (c.position.x > 110) c.position.x = -110;
-    }
+    this.fx.update(now);
+    if (this.turnMark) this.turnMark.userData.compass.rotation.y += dt * .87;
+    this.sceneTime += dt;
+    this.updateDecor?.(this.sceneTime, dt);
+    if (this.sails) this.sails.rotation.z -= dt * (1.06 + .21 * Math.sin(this.sceneTime * .63));
+    if (this.rings) this.rings.rotation.y += dt * .51;
     this.controls.update();
+    if (this.amounts.size) this.projectAmounts();
     if (this.pollen) {
       const a = this.pollen.geometry.getAttribute('position') as THREE.BufferAttribute;
       const tt = now / 1000;
@@ -1436,6 +1506,13 @@ export class GameScene {
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
     this.controls.dispose();
+    if (this.turnMark) disposeTree(this.turnMark);
+    this.updateDecor?.dispose();
+    this.fx.dispose();
+    for (const el of this.amounts.keys()) el.remove();
+    this.amounts.clear();
+    this.composer?.passes.forEach((pass) => pass.dispose());
+    this.composer?.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

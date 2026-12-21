@@ -1,46 +1,32 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
-// โมเดล/แอนิเมชันมาจาก KayKit (Kay Lousberg) สัญญาอนุญาต CC0 — ดู public/assets/*/KayKit-*-License.txt
+// Original meshes in assets/realm, built with scripts/kingdom. Animation clips and rig by KayKit (CC0).
 
 const loader = new GLTFLoader();
 const cache = new Map<string, Promise<GLTF>>();
 
-/** path เทียบกับหน้า (base './' ใช้ได้ทั้ง dev และ build) */
 export function loadGltf(path: string): Promise<GLTF> {
-  let p = cache.get(path);
-  if (!p) {
-    p = loader.loadAsync(`assets/${path}`).then((g) => {
-      g.scene.traverse((o) => {
-        const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
-        if (!mat) return;
-        if (mat.map) {
-          // พาเลตต์สีของโมเดล: ไม่ให้เบลอ/แตกตอนซูมไกลหรือมองเฉียง
-          mat.map.anisotropy = 16;
-          mat.map.generateMipmaps = true;
-          mat.map.minFilter = THREE.LinearMipmapLinearFilter;
-          mat.map.magFilter = THREE.LinearFilter;
-          mat.map.needsUpdate = true;
-        }
-        mat.envMapIntensity = 0.9;
-      });
-      return g;
-    });
-    cache.set(path, p);
+  let asset = cache.get(path);
+  if (!asset) {
+    asset = loader.loadAsync(`assets/${path}`);
+    cache.set(path, asset);
   }
-  return p;
+  return asset;
 }
 
-/** โมเดลยุคกลาง (hex pack) clone ใหม่ทุกครั้ง แต่ใช้ material ร่วมกัน */
-export async function hexModel(name: string): Promise<THREE.Object3D> {
-  const g = await loadGltf(`hex/${name}.gltf`);
-  return g.scene.clone(true);
+/** Copy the hierarchy only. Geometry and vertex-coloured materials are reused across the board. */
+export async function realmModel(name: string): Promise<THREE.Object3D> {
+  const library = await loadGltf('realm/kingdom.glb');
+  const model = library.scene.getObjectByName(name);
+  if (!model) throw new Error(`Missing kingdom model: ${name}`);
+  return model.clone();
 }
 
 export async function characterModel(name: string): Promise<THREE.Object3D> {
-  const g = await loadGltf(`chars/${name}.glb`);
-  return SkeletonUtils.clone(g.scene);
+  // The articulated pieces are rigid meshes parented to the original named joints.
+  const { scene } = await loadGltf(`realm/${name}.glb`);
+  return scene.clone();
 }
 
 let clipCache: Promise<Map<string, THREE.AnimationClip>> | null = null;
@@ -71,7 +57,7 @@ export function fit(obj: THREE.Object3D, size: number): THREE.Group {
   return g;
 }
 
-export function shadowed<T extends THREE.Object3D>(obj: T, cast = true, receive = false): T {
+export function shadowed<T extends THREE.Object3D>(obj: T, cast = true, receive = true): T {
   obj.traverse((o) => {
     if ((o as THREE.Mesh).isMesh) {
       o.castShadow = cast;

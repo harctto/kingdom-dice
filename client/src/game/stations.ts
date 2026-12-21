@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 // สถานีรถไฟเล็ก ๆ 4 แบบ (สร้างด้วยโค้ด ไม่มีไฟล์ asset) วางที่สนามหญ้าข้างหน้าช่องทางรถไฟแต่ละช่อง
 // หน่วยเป็นเมตรในฉาก; ฐานโมเดลอยู่ที่ y = 0; ด้านหน้า (ประตู/ชานชาลา) หันไปทาง +z; กว้าง (x) ~1.4 ลึก (z) ~1.0
@@ -31,7 +32,8 @@ function prism(w: number, h: number, d: number): THREE.BufferGeometry {
 class Builder {
   readonly root = new THREE.Group();
   box(w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number): THREE.Mesh {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+    const geo = Math.min(w, h, d) >= 0.1 ? new RoundedBoxGeometry(w, h, d, 1, 0.018) : new THREE.BoxGeometry(w, h, d);
+    const mesh = new THREE.Mesh(geo, m);
     mesh.position.set(x, y + h / 2, z); // y = ระดับล่างของกล่อง
     this.root.add(mesh);
     return mesh;
@@ -43,12 +45,19 @@ class Builder {
     return mesh;
   }
   roof(w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number): THREE.Mesh {
+    const brass = mat('#e4ac54', 0.46, { metalness: 0.32 });
+    this.box(w + .04, .05, .064, brass, x, y + h - .019, z);
+    for (const sign of [-1, 1]) {
+      this.box(w, .045, .034, brass, x, y, z + sign * d * .5);
+      this.box(w, .035, .042, m, x, y + h * .5, z + sign * d * .25);
+    }
     const mesh = new THREE.Mesh(prism(w, h, d), m);
     mesh.position.set(x, y, z);
     this.root.add(mesh);
     return mesh;
   }
   pyramid(r: number, h: number, m: THREE.Material, x: number, y: number, z: number): THREE.Mesh {
+    this.cyl(.012, .055, .135, mat('#d7a457', 0.4), x, y + h * .86, z, 8);
     const mesh = new THREE.Mesh(new THREE.ConeGeometry(r, h, 4), m);
     mesh.rotation.y = Math.PI / 4;
     mesh.position.set(x, y + h / 2, z);
@@ -58,11 +67,15 @@ class Builder {
   /** โคมไฟบนเสา */
   lamp(x: number, z: number, y = 0.1): void {
     this.cyl(0.025, 0.03, 0.55, mat('#2b2d33', 0.5), x, y, z, 8);
+    const brass = mat('#ce9946', 0.34, { metalness: 0.48 });
+    this.cyl(0.04, 0.064, 0.09, brass, x, y, z, 8);
+    this.cyl(0.018, 0.085, 0.07, brass, x, y + 0.64, z, 8);
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), mat('#ffe9a8', 0.4, { emissive: new THREE.Color('#ffcf66'), emissiveIntensity: 0.9 }));
     bulb.position.set(x, y + 0.6, z);
     this.root.add(bulb);
   }
   finish(): THREE.Group {
+    this.box(1.39, 0.027, 0.03, mat('#d7a457', 0.4, { metalness: 0.42 }), 0, 0.054, 0.498);
     this.root.traverse((o) => {
       o.castShadow = true;
       o.receiveShadow = true;
