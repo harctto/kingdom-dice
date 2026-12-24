@@ -290,24 +290,24 @@ describe('rent', () => {
   it('doubles rent on a full unimproved color group', () => {
     const s = setup();
     own(s, 1, 1, 3);
-    assert.equal(rentFor(s, 3, 0), 12);
+    assert.equal(rentFor(s, 3), 12);
   });
   it('uses the house table', () => {
     const s = setup();
     own(s, 1, 1, 3);
     s.props[3]!.houses = 2;
-    assert.equal(rentFor(s, 3, 0), 90);
+    assert.equal(rentFor(s, 3), 90);
     s.props[3]!.houses = 5;
-    assert.equal(rentFor(s, 3, 0), 675);
+    assert.equal(rentFor(s, 3), 675);
   });
   it('railroad rent depends on how many are owned', () => {
     const s = setup();
     own(s, 1, 5);
-    assert.equal(rentFor(s, 5, 0), 25);
+    assert.equal(rentFor(s, 5), 25);
     own(s, 1, 15);
-    assert.equal(rentFor(s, 5, 0), 50);
+    assert.equal(rentFor(s, 5), 50);
     own(s, 1, 25, 35);
-    assert.equal(rentFor(s, 5, 0), 200);
+    assert.equal(rentFor(s, 5), 200);
   });
   it('landing on own railroad with another own railroad offers a free ride (or not)', () => {
     const s = setup();
@@ -351,16 +351,17 @@ describe('rent', () => {
     const ride = act(r, { t: 'ride', by: 0, to: 35 }).state;
     assert.equal(ride.phase.t, 'roll');
   });
-  it('utility rent is 4x or 10x the dice', () => {
-    const s = setup();
-    own(s, 1, 12);
-    at(s, 0, 7);
-    const r = roll(s, 2, 3).state;
-    assert.equal(player(r, 0).cash, 1500 - 20);
-    const s2 = setup();
-    own(s2, 1, 12, 28);
-    at(s2, 0, 7);
-    assert.equal(player(roll(s2, 2, 3).state, 0).cash, 1500 - 50);
+  it('utility rent is fixed: $28 with one, $70 with both, whatever the dice', () => {
+    for (const [d1, d2] of [[2, 3], [6, 5]] as const) {
+      const s = setup();
+      own(s, 1, 12);
+      at(s, 0, 12 - d1 - d2 + 40);
+      const r = rollRaw(s, d1, d2).state;
+      assert.equal(r.phase.t === 'rent' ? r.phase.amount : null, 28, `one utility, dice ${d1}+${d2}`);
+      own(s, 1, 28);
+      const r2 = rollRaw(s, d1, d2).state;
+      assert.equal(r2.phase.t === 'rent' ? r2.phase.amount : null, 70, `both utilities, dice ${d1}+${d2}`);
+    }
   });
   it('mortgaged and own properties collect no rent', () => {
     const s = setup();
@@ -582,7 +583,7 @@ describe('jail', () => {
     own(s, 1, 3);
     s.current = 1;
     at(s, 0, 3);
-    assert.equal(rentFor(s, 3, 0), 6);
+    assert.equal(rentFor(s, 3), 6);
   });
 });
 
@@ -625,13 +626,13 @@ describe('cards', () => {
     assert.equal(player(r, 0).cash, 1450);
     assert.equal(player(r, 1).cash, 1550);
   });
-  it('nearest utility pays 10x a fresh roll', () => {
+  it('nearest utility pays the two-utility rent', () => {
     const s = onChance();
     own(s, 1, 12);
     top(s, 'chance', cardId('chance', 'nearest', (e) => e.what === 'utility'));
-    const r = roll(s, 3, 4, 2, 3).state;
+    const r = roll(s, 3, 4).state;
     assert.equal(player(r, 0).pos, 12);
-    assert.equal(player(r, 0).cash, 1450);
+    assert.equal(player(r, 0).cash, 1430);
   });
   it('go back 3 can chain into another card', () => {
     const s = setup();
@@ -1440,16 +1441,16 @@ describe('rounds and round events', () => {
   it('boom raises rent by 50%', () => {
     const s = setup(3);
     own(s, 1, 3);
-    const base = rentFor(s, 3, 0);
+    const base = rentFor(s, 3);
     s.event = { id: 'boom', until: 9 };
-    assert.equal(rentFor(s, 3, 0), Math.round(base * 1.5));
+    assert.equal(rentFor(s, 3), Math.round(base * 1.5));
   });
   it('drought waives rent for one colour set only', () => {
     const s = setup(3);
     own(s, 1, 1, 3, 6);
     s.event = { id: 'drought', until: 9, group: 'brown' };
-    assert.equal(rentFor(s, 3, 0), 0);
-    assert.ok(rentFor(s, 6, 0) > 0);
+    assert.equal(rentFor(s, 3), 0);
+    assert.ok(rentFor(s, 6) > 0);
     assert.equal(player(roll(s, 1, 2).state, 0).cash, 1500); // ลงช่องสีน้ำตาลของคนอื่น: ไม่เสียค่าเช่า
   });
   it('drought on one set (dark blue) still charges rent on another set (green)', () => {
@@ -1524,7 +1525,7 @@ describe('dice: passive abilities', () => {
     give(s, 0, 'insurance');
     give(s, 1, 'tycoon');
     at(s, 0, 1);
-    const full = rentFor(s, 8, 7);
+    const full = rentFor(s, 8);
     const r = rollRaw(s, 3, 4);
     const ph = r.state.phase;
     assert.equal(ph.t, 'rent');
@@ -1536,7 +1537,7 @@ describe('dice: passive abilities', () => {
     give(other, 1, 'insurance');
     at(other, 0, 1);
     const p2 = rollRaw(other, 3, 4).state.phase;
-    assert.equal(p2.t === 'rent' && p2.amount, rentFor(other, 8, 7), 'only the payer is insured');
+    assert.equal(p2.t === 'rent' && p2.amount, rentFor(other, 8), 'only the payer is insured');
   });
   it('merchant buys unowned squares 15% cheaper, auctions are not discounted', () => {
     const s = setup(3);
@@ -1589,12 +1590,12 @@ describe('dice: passive abilities', () => {
   it('tycoon collects 20% more rent (stacking with boom)', () => {
     const s = setup(3);
     own(s, 1, 3);
-    const base = rentFor(s, 3, 0);
+    const base = rentFor(s, 3);
     give(s, 1, 'tycoon');
-    assert.equal(rentFor(s, 3, 0), Math.round(base * 1.2));
+    assert.equal(rentFor(s, 3), Math.round(base * 1.2));
     s.event = { id: 'boom', until: 9 };
-    assert.equal(rentFor(s, 3, 0), Math.round(Math.round(base * 1.5) * 1.2));
-    assert.equal(rentFor({ ...s, event: null }, 3, 0) > base, true);
+    assert.equal(rentFor(s, 3), Math.round(Math.round(base * 1.5) * 1.2));
+    assert.equal(rentFor({ ...s, event: null }, 3) > base, true);
   });
   it('oracle sees the top two cards and picks one; the other goes to the bottom', () => {
     const s = setup(3);
@@ -1804,14 +1805,14 @@ describe('dice: active abilities', () => {
     player(j, 0).inJail = true;
     assert.equal(skillBlocker(j, 0), 'No valid target');
   });
-  it('swap onto an owned utility charges rent from a fresh roll', () => {
+  it('swap onto an owned utility charges the fixed rent', () => {
     const s = setup(3);
     give(s, 0, 'swap');
     own(s, 1, 12);
     at(s, 0, 4);
     at(s, 1, 12);
-    const r = act(s, { t: 'useSkill', by: 0, target: 1 }, 2, 3); // ทอยเต๋าใหม่ 5 → 4x = 20
-    assert.deepEqual(r.state.phase, { t: 'rent', square: 12, owner: 1, amount: 20 });
+    const r = act(s, { t: 'useSkill', by: 0, target: 1 });
+    assert.deepEqual(r.state.phase, { t: 'rent', square: 12, owner: 1, amount: 28 });
   });
   it('abilities are blocked while a trade is pending, in debt and after game over', () => {
     const s = setup(4);
@@ -1853,7 +1854,7 @@ describe('blockade die', () => {
     let s = setup(3);
     give(s, 0, 'blockade');
     own(s, 1, 1);
-    const before = rentFor(s, 1, 7);
+    const before = rentFor(s, 1);
     assert.ok(before > 0);
     const r = act(s, { t: 'useSkill', by: 0, target: 1 });
     s = r.state;
@@ -1861,7 +1862,7 @@ describe('blockade die', () => {
     assert.equal(player(s, 0).cooldown, DICE.blockade.cooldown);
     assert.deepEqual(r.events, [{ t: 'skill', player: 0, dice: 'blockade', target: 1 }]);
     assert.equal(s.phase.t, 'roll', 'the caster still rolls');
-    assert.equal(rentFor(s, 1, 7), 0);
+    assert.equal(rentFor(s, 1), 0);
     s = untilTurnOf(s, 2);
     at(s, 2, 39);
     const landed = rollRaw(s, 1, 1).state; // 39 + 2 → ช่อง 1
@@ -1870,10 +1871,10 @@ describe('blockade die', () => {
     assert.equal(player(landed, 1).cash, 1500);
     s = untilTurnOf(landed, 0);
     assert.deepEqual(s.blockade, { square: 1, owner: 0, left: 1 }, 'still shut after one round');
-    assert.equal(rentFor(s, 1, 7), 0);
+    assert.equal(rentFor(s, 1), 0);
     s = untilTurnOf(s, 0);
     assert.equal(s.blockade, null);
-    assert.equal(rentFor(s, 1, 7), before);
+    assert.equal(rentFor(s, 1), before);
   });
   it('blockade is rejected in the rent phase and on own or empty squares', () => {
     const s = setup(3);
@@ -1899,7 +1900,7 @@ describe('blockade die', () => {
     const b = act(s, { t: 'useSkill', by: 0, target: 1 }).state;
     const r = act(b, { t: 'forfeit', by: 0 }).state;
     assert.equal(r.blockade, null);
-    assert.ok(rentFor(r, 1, 7) > 0);
+    assert.ok(rentFor(r, 1) > 0);
   });
 });
 

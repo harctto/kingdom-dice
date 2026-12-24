@@ -26,7 +26,7 @@ export const CHANCE: readonly Card[] = mk([
   ['Advance to Go. Collect $200.', { k: 'advance', to: 0 }],
   ['Advance to Illinois Avenue.', { k: 'advance', to: 24 }],
   ['Advance to St. Charles Place.', { k: 'advance', to: 11 }],
-  ['Advance to the nearest utility. Pay 10x the dice if owned.', { k: 'nearest', what: 'utility' }],
+  ['Advance to the nearest utility. Pay $70 if owned.', { k: 'nearest', what: 'utility' }],
   ['Advance to the nearest railroad. Pay double rent if owned.', { k: 'nearest', what: 'railroad' }],
   ['Advance to the nearest railroad. Pay double rent if owned.', { k: 'nearest', what: 'railroad' }],
   ['Bank pays you a dividend of $50.', { k: 'collect', amount: 50 }],

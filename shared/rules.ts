@@ -160,10 +160,13 @@ export function ownsGroup(s: GameState, owner: number, squareIdx: number): boole
   return g !== undefined && groupSquares(g).every((i) => prop(s, i).owner === owner);
 }
 
+/** ค่าเช่าสาธารณูปโภคคงที่ (มี 1 แห่ง, ครบ 2 แห่ง) ไม่ขึ้นกับแต้มเต๋า */
+const UTILITY_RENT = [28, 70] as const;
+
 /** ค่าเช่าของช่อง i ตอนนี้ (รวมผลอีเวนต์ boom / drought และช่องที่ถูกปิดด่าน) */
-export function rentFor(s: GameState, i: number, dice: number, opts: { rentMult?: number; utilityTen?: boolean } = {}): number {
+export function rentFor(s: GameState, i: number, opts: { rentMult?: number; utilityTen?: boolean } = {}): number {
   if (s.blockade?.square === i) return 0;
-  let rent = baseRent(s, i, dice, opts);
+  let rent = baseRent(s, i, opts);
   const e = s.event;
   if (rent > 0 && e) {
     if (e.id === 'drought' && square(i).group === e.group) return 0;
@@ -174,7 +177,7 @@ export function rentFor(s: GameState, i: number, dice: number, opts: { rentMult?
   return rent;
 }
 
-function baseRent(s: GameState, i: number, dice: number, opts: { rentMult?: number; utilityTen?: boolean }): number {
+function baseRent(s: GameState, i: number, opts: { rentMult?: number; utilityTen?: boolean }): number {
   const sq = square(i);
   const pr = prop(s, i);
   const owner = pr.owner;
@@ -190,7 +193,7 @@ function baseRent(s: GameState, i: number, dice: number, opts: { rentMult?: numb
   }
   if (sq.kind === 'utility') {
     const n = UTILITIES.filter((u) => prop(s, u).owner === owner).length;
-    return (opts.utilityTen ? 10 : n >= 2 ? 10 : 4) * dice;
+    return UTILITY_RENT[opts.utilityTen || n >= 2 ? 1 : 0];
   }
   return 0;
 }
@@ -629,15 +632,7 @@ function land(s: GameState, ev: GameEvent[], rng: Rng, opts: { rentMult?: number
         return false;
       }
       if (pr.owner === p.id || pr.mortgaged) return true;
-      let dice = s.lastRoll ? s.lastRoll[0] + s.lastRoll[1] : 0;
-      if (opts.utilityTen || (sq.kind === 'utility' && !s.lastRoll)) {
-        const d1 = rng.die();
-        const d2 = rng.die();
-        dice = d1 + d2;
-        s.lastRoll = [d1, d2];
-        ev.push({ t: 'roll', player: p.id, dice: [d1, d2] });
-      }
-      const full = rentFor(s, p.pos, dice, opts);
+      const full = rentFor(s, p.pos, opts);
       const amount = p.dice === 'insurance' ? Math.round(full * INSURANCE_RENT) : full;
       if (full > amount) ev.push({ t: 'perk', player: p.id, dice: 'insurance', amount: full - amount });
       if (amount <= 0) return true;

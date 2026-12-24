@@ -81,7 +81,7 @@ function landScore(s: GameState, by: number, pos: number, cash: number): number 
     case 'utility':
       if (pr.owner === null) return cash - buyPrice(s, by, pos) >= RESERVE_BUY ? 80 : 0;
       if (pr.owner === by || pr.mortgaged) return 0;
-      return -rentFor(s, pos, 7);
+      return -rentFor(s, pos);
     default:
       return 0;
   }
@@ -146,7 +146,7 @@ function useSkillIfWorth(s: GameState, by: number): Action | null {
           const d = (i - p.pos + BOARD_SIZE) % BOARD_SIZE;
           return d >= 2 && d <= 12;
         })
-        .map((i) => ({ i, rent: rentFor(s, i, 7) }))
+        .map((i) => ({ i, rent: rentFor(s, i) }))
         .sort((a, b) => b.rent - a.rent)[0];
       return best && best.rent >= BLOCKADE_MIN_RENT ? { t: 'useSkill', by, target: best.i } : null;
     }
